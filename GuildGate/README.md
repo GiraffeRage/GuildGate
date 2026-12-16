@@ -202,6 +202,30 @@ Grudgekeeper also adds right-click entries, so running both gives you two sets. 
 
 Everything stays between you and your guild. Notes are sent over the game's own guild addon channel and stored locally. Nothing leaves the game.
 
+## Installing
+
+Drop the `GuildGate` folder into:
+
+```
+World of Warcraft\_forever_\Interface\AddOns\
+```
+
+Then `/reload` or restart the client. Open it with `/gate`.
+
 ## Licence
 
-MIT. Icons and game data are property of Blizzard Entertainment.
+The addon's own code and art are **All Rights Reserved**.
+Icons and game data are property of Blizzard Entertainment.
+
+The fonts in `Media/Fonts` are **not** covered by that and are not
+the author's work. Each is redistributed under the **SIL Open Font
+License 1.1**, with its licence file beside it:
+
+| Font | Licence file |
+| --- | --- |
+| Barlow Semi Condensed | `Media/Fonts/BarlowSemiCondensed-OFL.txt` |
+| Fira Sans | `Media/Fonts/FiraSans-OFL.txt` |
+| Open Sans | `Media/Fonts/OpenSans-OFL.txt` |
+| PT Sans Narrow | `Media/Fonts/PTSans-OFL.txt` |
+
+Those files must travel with the fonts in any copy or fork.
