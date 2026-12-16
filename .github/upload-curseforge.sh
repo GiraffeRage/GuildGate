@@ -26,22 +26,40 @@ versions=$(curl -sS -f -H "X-Api-Token: $CF_API_TOKEN" \
     exit 0
   }
 
-gv=$(printf '%s' "$versions" | python3 -c '
-import json, sys
+# Interface 16001 -> 1.60.1
+iface=$(grep -m1 '^## Interface:' GuildGate/GuildGate.toc \
+        | sed 's/^## Interface:[[:space:]]*//' | tr -d '\r' | cut -d, -f1)
+want=$(printf '%s' "$iface" | python3 -c '
+import sys
+s = sys.stdin.read().strip()
+# 16001 -> 1.60.1 ; 30300 -> 3.3.0 ; 110002 -> 11.0.2
+if len(s) == 5:
+    print("%d.%d.%d" % (int(s[0]), int(s[1:3]), int(s[3:])))
+elif len(s) == 6:
+    print("%d.%d.%d" % (int(s[0:2]), int(s[2:4]), int(s[4:])))
+')
+echo "TOC Interface $iface -> game version $want"
+
+gv=$(printf '%s' "$versions" | WANT_VERSION="$want" python3 -c '
+import json, os, sys
 try:
     vs = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-# 3.3.5 exactly where offered, else the newest 3.3.x.
-exact = [v for v in vs if str(v.get("name", "")).startswith("3.3.5")]
-near  = [v for v in vs if str(v.get("name", "")).startswith("3.3")]
+# WoW Forever reports Interface 16001, which decodes as 1.60.1
+# (major 1, minor 60, patch 01) -- a Vanilla-lineage client, NOT
+# the 3.3.5 Wrath build it is easy to mistake it for. Read the
+# wanted version from the TOC so this cannot drift again.
+want = os.environ.get("WANT_VERSION", "")
+exact = [v for v in vs if str(v.get("name", "")) == want]
+near  = [v for v in vs if str(v.get("name", "")).startswith(want.rsplit(".", 1)[0])] if want else []
 pick  = exact or near
 if pick:
     print(pick[0]["id"])
 ')
 
 if [ -z "$gv" ]; then
-  echo "::warning::CurseForge offers no 3.3.x game version; skipping upload."
+  echo "::warning::CurseForge offers no $want game version; skipping upload."
   echo "The GitHub release is published regardless."
   exit 0
 fi
