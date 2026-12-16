@@ -1,0 +1,9 @@
+# Packaged builds
+*.zip
+
+# Editor and OS noise
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini

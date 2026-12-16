@@ -1,0 +1,5 @@
+# CurseForge packager: the addon lives in a subfolder of this repo,
+# so point the packager at it rather than the repo root.
+package-as: GuildGate
+
+enable-nolib-creation: no

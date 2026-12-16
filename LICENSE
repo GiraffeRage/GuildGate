@@ -1,0 +1,22 @@
+Copyright (c) 2026 GiraffeRage. All rights reserved.
+
+This software and its accompanying art assets may not be copied,
+modified, redistributed, or used to create derivative works without
+the express written permission of the copyright holder.
+
+Downloading and using the addon in the World of Warcraft client is
+permitted.
+
+EXCEPTION -- BUNDLED FONTS
+
+The font files in Media/Fonts are not covered by the terms above and
+are not the work of the copyright holder. Each is redistributed under
+the SIL Open Font License, Version 1.1, and remains governed by it.
+The full licence text for each accompanies it in the same directory:
+
+  BarlowSemiCondensed-Medium.ttf -> BarlowSemiCondensed-OFL.txt
+  FiraSans-Medium.ttf            -> FiraSans-OFL.txt
+  OpenSans-Bold.ttf              -> OpenSans-OFL.txt
+  PTSansNarrow-Bold.ttf          -> PTSans-OFL.txt
+
+These licence files must be retained in any copy or redistribution.
