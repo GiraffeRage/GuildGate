@@ -1,0 +1,65 @@
+# Package the addon and publish it when a version tag is pushed.
+#
+#   git tag -a v3.15.1 -m "GuildGate 3.15.1"
+#   git push origin v3.15.1
+#
+# Needs one repository secret, CF_API_TOKEN, from
+# https://legacy.curseforge.com/account/api-tokens
+# Without it the CurseForge step is skipped and the GitHub release
+# is still made, so a missing token never costs you the release.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CF_PROJECT_ID: "1878459"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the TOC version
+        run: |
+          set -euo pipefail
+          toc=$(grep -m1 '^## Version:' GuildGate/GuildGate.toc \
+                | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
+          tag="${GITHUB_REF_NAME#v}"
+          echo "TOC version: $toc   tag: $tag"
+          if [ "$toc" != "$tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match TOC version $toc"
+            exit 1
+          fi
+
+      - name: Build the zip
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          zip -r -q "GuildGate-$ver.zip" GuildGate
+          echo "Top of the zip (GuildGate/ must be at the root):"
+          unzip -l "GuildGate-$ver.zip" | sed -n '4,6p'
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: GuildGate-*.zip
+          generate_release_notes: true
+
+      - name: Upload to CurseForge
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CF_API_TOKEN:-}" ]; then
+            echo "No CF_API_TOKEN set; skipping the CurseForge upload."
+            exit 0
+          fi
+          ver="${GITHUB_REF_NAME#v}"
+          bash .github/upload-curseforge.sh "$ver"
