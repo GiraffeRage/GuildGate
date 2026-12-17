@@ -196,12 +196,13 @@ end
 function Ranks.RankOf(who)
     if type(who) ~= "string" or who == "" then return nil end
     Scan(false)
-    local want = who:gsub("%-.*$", ""):lower()
+    local want = PN.Data.Key(who)
+    if not want then return nil end
     local total = (GetNumGuildMembers and select(1, GetNumGuildMembers())) or 0
     for i = 1, total do
         local ok, name, _, rankIndex = pcall(GetGuildRosterInfo, i)
         if ok and type(name) == "string" and type(rankIndex) == "number" then
-            if name:gsub("%-.*$", ""):lower() == want then return rankIndex end
+            if PN.Data.Key(name) == want then return rankIndex end
         end
     end
     return nil

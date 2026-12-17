@@ -546,7 +546,7 @@ function AllNoted()
             for _, byAuthor in pairs(store) do
                 for _, entry in pairs(byAuthor or {}) do
                     local who = entry.name
-                    if type(who) == "string" and who ~= "" and not seen[who:lower()] then
+                    if type(who) == "string" and who ~= "" and not PN.Data.IsEmpty(entry) and not seen[who:lower()] then
                         seen[who:lower()] = true
                         -- A guildmate's note carries no class, but we may
                         -- have met the player ourselves, so check our own
@@ -669,6 +669,7 @@ function BuildNoteRow(parent, index)
     row:SetScript("OnClick", function(self)
         if self.entry and self.entry.name and PN.Window then
             PN.Window.OpenForPlayer(self.entry.name, self.entry.realm, false)
+            if not self.entry.mine then PN.Window.ShowPane(2) end
         end
     end)
     row:SetScript("OnEnter", function(self)

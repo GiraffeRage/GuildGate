@@ -60,8 +60,8 @@ function Tracking.Stop(name, realm)
     if not Tracking.Is(name, realm) then return false end
     if not (PN.Data and PN.Data.RemoveTag) then return false end
 
-    local ok = pcall(PN.Data.RemoveTag, name, realm, TagName())
-    if not ok then return false end
+    local ok, removed = pcall(PN.Data.RemoveTag, name, realm, TagName())
+    if not ok or not removed then return false end
     Tracking.Refresh()
     return true
 end

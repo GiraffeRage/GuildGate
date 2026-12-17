@@ -839,6 +839,7 @@ function Plate.AddToShitList(name, realm)
             if not (PN.Sync and PN.Sync.NoteHasLine(rec.note, stamp)) then
                 rec.note = PN.Sync and PN.Sync.AppendLine(rec.note, stamp)
                     or stamp
+                PN.NoteRemoval.Touch(rec)
                 changed = true
             end
         end

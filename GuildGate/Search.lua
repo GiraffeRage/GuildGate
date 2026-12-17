@@ -435,6 +435,7 @@ function RefreshResults()
                 -- than leaving it stacked over the note window.
                 if win then win:Hide() end
                 PN.Window.OpenForPlayer(recName, recRealm, hostile)
+                if rec.sharedOnly then PN.Window.ShowPane(2) end
             end)
             row:Show()
             y = y + row:GetHeight() + 4

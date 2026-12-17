@@ -260,7 +260,8 @@ function Data.WipeAll()
         needAuthors = needAuthors + 1
     end
 
-    GuildGateDB.players = {}
+    GuildGateDB.players, GuildGateDB.guild = {}, {}
+    GuildGateDB.noteModeration, GuildGateDB.noteClock = nil, nil
     GuildGateDB.services = {}
     GuildGateDB.guildServices = {}
     GuildGateDB.needs = {}
@@ -479,9 +480,9 @@ end
 
 --- Does this record hold anything worth keeping?
 function Data.IsEmpty(rec)
-    if not rec then return true end
-    if rec.note and rec.note ~= "" then return false end
-    if rec.tags and next(rec.tags) then return false end
+    if type(rec) ~= "table" then return true end
+    if type(rec.note)=="string" and rec.note:find("%S") then return false end
+    if type(rec.tags)=="table" and next(rec.tags) then return false end
     return true
 end
 
@@ -493,6 +494,7 @@ function Data.SetNote(name, realm, text)
     local rec = Data.GetOrCreate(name, realm)
     if not rec then return false end
     rec.note = text or ""
+    PN.NoteRemoval.Touch(rec)
     rec.noteTs = time()
     rec.source = nil          -- it is mine now
     return true
@@ -544,6 +546,7 @@ function Data.AddTag(name, realm, tagName, hostile)
     rec.tags = rec.tags or {}
     if not rec.tags[tagName] then
         rec.tags[tagName] = { subtags = {}, ts = time() }
+        PN.NoteRemoval.Touch(rec)
     end
     rec.source = nil
     TrackChanged(tagName)
@@ -552,9 +555,16 @@ end
 
 function Data.RemoveTag(name, realm, tagName)
     local rec = Data.Get(name, realm)
-    if not rec or not rec.tags then return false end
+    if not rec or not rec.tags or not rec.tags[tagName] then return false end
+    if not (rec.note or ""):find("%S") and next(rec.tags)==tagName and not next(rec.tags,tagName) then
+        return PN.NoteRemoval.Remove(name,false,true)
+    end
     rec.tags[tagName] = nil
     rec.source = nil
+    local shared = rec.sharedGuild
+    PN.NoteRemoval.Touch(rec)
+    if shared then PN.Sync.BroadcastNote(name,realm) end
+    PN.NoteRemoval.Refresh(Data.Key(name),false)
     TrackChanged(tagName)
     return true
 end
@@ -591,6 +601,7 @@ function Data.AddSubtag(name, realm, tagName, subtag)
         if existing:lower() == subtag:lower() then return true end
     end
     entry.subtags[#entry.subtags + 1] = subtag
+    PN.NoteRemoval.Touch(rec)
     rec.source = nil
     return true
 end
@@ -602,6 +613,7 @@ function Data.RemoveSubtag(name, realm, tagName, subtag)
     for i = #entry.subtags, 1, -1 do
         if entry.subtags[i]:lower() == subtag:lower() then
             table.remove(entry.subtags, i)
+            PN.NoteRemoval.Touch(rec)
         end
     end
     rec.source = nil
@@ -740,6 +752,30 @@ function Data.Search(query, kind)
         end
     end
 
+    -- A remaining guild contribution is still searchable after I remove mine.
+    if kind ~= "subtag" and PN.Sync then
+        local found = {}
+        for _,row in ipairs(out) do found[row._key]=true end
+        for key,by in pairs(PN.Sync.GuildStore()) do
+            if not found[key] then
+                for _,e in pairs(by) do
+                    if not Data.IsEmpty(e) and e.name then
+                        local match = kind == "both" and e.name:lower():find(needle,1,true)
+                        local why
+                        if not match and PN.Ranks.TagsVisibleFrom(e) then
+                            for _,tag in ipairs(e.tags or {}) do
+                                if tag:lower():find(needle,1,true) then match,why=true,tag break end
+                            end
+                        end
+                        if match then
+                            out[#out+1]={name=e.name,realm=e.realm,_key=key,created=e.ts,_match=why or "Guild note",sharedOnly=Data.IsEmpty(Store().players[key])}
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
     table.sort(out, function(a, b)
         return (a.lastSeen or a.created or 0) > (b.lastSeen or b.created or 0)
     end)
@@ -751,6 +787,7 @@ function Data.Delete(name, realm)
     local key = Data.Key(name, realm)
     if not key then return false end
     Store().players[key] = nil
+    pending[key] = nil
     return true
 end
 

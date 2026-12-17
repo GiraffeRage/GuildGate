@@ -299,7 +299,7 @@ function Tour.Start()
         add("Guild calendar", "Click the calendar icon. Choose a day and use Add New Event to send a proposal if your rank allows it.", GuildTarget, "calendar")
         if PN.Calendar.CanRespond() then
             add("Review proposals", "The red badge counts unanswered proposals. Open the calendar and use Next pending to review them. Check the server time, then click Approve. Look for confirmation of the WoW Guild Event.", GuildTarget, "calendar")
-            add("Officer settings", "Use this gear to choose local rank thresholds and change the guild page heading.", GuildTarget, "cog")
+            add("Officer settings", "Use this gear to set who may clear all notes on a player, adjust local rank settings and change the guild page heading.", GuildTarget, "cog")
         end
         add("Player notes", "Select a player here to open Player Note. Add tags or write a note, then save. The eye switches tracking on and off.", GuildTarget, "noteCard")
     end
@@ -307,7 +307,7 @@ function Tour.Start()
         .. (cfg.showMenuEntry == false and " First, click the settings gear in Search and enable the right-click menu under General." or ""), nil, nil, "mine")
     add("Offer a service", "On your Gate Note, choose Services. Enter what you offer, pick a price and choose How to acquire. Add any details, then click Add.", PersonalTab, 3)
     add("Post a need", "Choose Needs on your Gate Note. Enter an item or request, choose a category and add details such as quantity or deadline. Click Add.", PersonalTab, 4)
-    add("Another player's note", "Right-click another player's portrait and choose Player Note. Write your note and click Save. Before saving a private note, click the settings gear and check what you share with your guild.", nil, nil, "note")
+    add("Another player's note", "Right-click another player's portrait and choose Player Note. Click Save to keep a note. Remove Note clears your text, tags and tracking. Check your guild sharing settings before writing anything private.", nil, nil, "note")
     add("Give a player a tag", "Right-click their portrait and open Tags. Choose a category, then a tag. For example, open Positive and select Great Healer. For a custom label, select Add your own tag...", nil, nil, "tags")
     add("See current tags", "Right-click their portrait to see up to five tags at the bottom of the menu. An asterisk marks selected tags in the Tags submenu. Open Player Note for the full list."
         .. (cfg.showTagsInMenu == false and " In Settings, open General and enable Show tags beside the menu entry." or ""), nil, nil, "current")

@@ -4,7 +4,7 @@
 
 local ADDON_NAME, PN = ...
 
-PN.VERSION = "3.15.5"
+PN.VERSION = "3.15.6"
 do
     local GetMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     if type(GetMeta) == "function" then
@@ -115,6 +115,7 @@ frame:SetScript("OnEvent", function(_, event)
             PN.Print(string.format("%d listing(s) passed their ten days and were removed.", gone))
         end
     end
+    PN.NoteRemoval.Prune()
     PN.Search.ApplyButtonSettings()
     PN.GuildTab.Start()
 

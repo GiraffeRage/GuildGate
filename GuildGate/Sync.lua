@@ -339,18 +339,17 @@ local function RawSend(text)
 end
 
 --- Send a payload, splitting it when it would be truncated.
-local function Send(kind, body)
+local function Send(kind, body, version)
     if not Settings().guildSync then return false end
     if not IsInGuild or not IsInGuild() then return false end
 
     local header = PROTOCOL .. "|" .. kind .. "|"
-    if #header + 4 + #body <= MAX_BYTES then
-        return RawSend(header .. "0|1|" .. body)
-    end
-
-    -- Chunked: PROTOCOL|kind|msgID|total|part
+    -- Version the numeric note message ID without changing the note fields
+    -- older clients display. The last four digits distinguish chunk sequences.
     msgCounter = msgCounter + 1
-    local id = msgCounter
+    local id = version and ("%.0f%04d"):format(version,msgCounter%10000) or tostring(msgCounter)
+    local single = header .. (version and id or "0") .. "|1|" .. body
+    if #single <= MAX_BYTES then return RawSend(single) end
     local parts = {}
     local i = 1
     while i <= #body do
@@ -359,7 +358,7 @@ local function Send(kind, body)
     end
     if Sync.QueueLength() + #parts > MAX_QUEUE then return false end
     for index, part in ipairs(parts) do
-        if not RawSend(string.format("%d|%s|%d:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part)) then
+        if not RawSend(string.format("%d|%s|%s:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part)) then
             return false
         end
     end
@@ -373,7 +372,7 @@ function Sync.BroadcastNote(name, realm)
     local cfg = Settings()
     if not cfg.guildSync then return end
     local rec = PN.Data.Get(name, realm)
-    if not rec then return end
+    if not rec or not PN.NoteRemoval.CanSend(rec) then return end
 
     local tagBits = {}
     for tagName, entry in pairs(rec.tags or {}) do
@@ -391,7 +390,7 @@ function Sync.BroadcastNote(name, realm)
         table.concat(tagBits, "\t"),
     }, "|")
 
-    Send("N", body)
+    if Send("N", body, rec.noteVersion or 0) then PN.NoteRemoval.Shared(rec) end
 end
 
 --- Share a single tag change, which is small and frequent.
@@ -481,13 +480,20 @@ end
 -- Receiving
 -- ---------------------------------------------------------------------------
 
-local function StoreGuildNote(sender, name, realm, note, tagBits)
+local function StoreGuildNote(sender, name, realm, note, tagBits, version)
     local key = PN.Data.Key(name, realm)
     if not key then return end
 
+    if not PN.NoteRemoval.Accept(key,sender,version) then return end
     local store = GuildStore()
-    store[key] = store[key] or {}
-
+    local by = store[key] or {}
+    for who,entry in pairs(by) do
+        if Canon(who)==Canon(sender) and ((entry.version or 0)>version
+            or (version>0 and entry.version==version)) then return end
+    end
+    for who in pairs(by) do
+        if Canon(who)==Canon(sender) then by[who]=nil end
+    end
     local tags = {}
     for _, bit in ipairs(tagBits) do
         local tagName, subs = bit:match("^([^>]+)>?(.*)$")
@@ -496,7 +502,14 @@ local function StoreGuildNote(sender, name, realm, note, tagBits)
         end
     end
 
-    store[key][sender] = {
+    if note=="" and #tags==0 then
+        if not next(by) then store[key]=nil end
+        PN.NoteRemoval.Refresh(key,false)
+        return
+    end
+    store[key] = by
+    by[sender] = {
+        version = version,
         author = sender,
         name = name,
         realm = realm,
@@ -504,10 +517,15 @@ local function StoreGuildNote(sender, name, realm, note, tagBits)
         tags = tags,
         ts = time(),
     }
+    PN.NoteRemoval.Refresh(key,false)
 end
 
-local function HandlePayload(sender, kind, body)
-    if kind == "N" then
+local function HandlePayload(sender, kind, body, id)
+    if kind == "X" then
+        PN.NoteRemoval.Receive(sender,body)
+    elseif kind == "N" then
+        if not id:match("^%d+$") then return end
+        local version = #id==17 and tonumber(id:sub(1,13)) or 0
         local name, realm, note, tagsRaw = body:match("^([^|]*)|([^|]*)|([^|]*)|?(.*)$")
         if not name or name == "" then return end
         local tagBits = {}
@@ -518,18 +536,7 @@ local function HandlePayload(sender, kind, body)
         -- a hand-crafted message, must not be able to park an unbounded
         -- string in our saved variables.
         local safeNote = Clean(Unesc(note), Sync.LIMITS.note) or ""
-        StoreGuildNote(sender, Unesc(name), Unesc(realm), safeNote, tagBits)
-
-        -- Refresh the window if it is open on this player. Only the guild
-        -- pane's contents change: switching tabs here used to drag the
-        -- player onto Guild the moment they added a tag, because their own
-        -- broadcast came back as a guild note.
-        if PN.Window and PN.Window.frame and PN.Window.frame:IsShown() then
-            local cur = PN.Window.CurrentPlayer()
-            if type(cur) == "string" and cur:lower() == Unesc(name):lower() then
-                if PN.Window.RefreshGuild then PN.Window.RefreshGuild() end
-            end
-        end
+        StoreGuildNote(sender, Unesc(name), Unesc(realm), safeNote, tagBits, version)
 
     elseif kind == "C" then
         -- Refresh just the calendar when an officer opens the review window.
@@ -545,6 +552,7 @@ local function HandlePayload(sender, kind, body)
         -- guildmate who logs in after us sees an empty board until we happen
         -- to change something, which looked like the feature was broken.
         if Settings().guildSync then
+            PN.NoteRemoval.Answer()
             for _, rec in ipairs(PN.Data.All()) do
                 if not PN.Data.IsEmpty(rec) then
                     Sync.BroadcastNote(rec.name, rec.realm)
@@ -677,7 +685,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
 
     total = tonumber(total) or 1
     if total <= 1 then
-        HandlePayload(bareSender, kind, body)
+        HandlePayload(bareSender, kind, body, idPart)
         return
     end
 
@@ -686,7 +694,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
     if not id then return end
     index = tonumber(index)
 
-    local slot = tostring(sender) .. "#" .. id
+    local slot = tostring(sender) .. "#" .. kind .. "#" .. id
     incoming[slot] = incoming[slot] or { parts = {}, total = total, at = time() }
     incoming[slot].parts[index] = body
 
@@ -697,7 +705,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
     local ordered = {}
     for i = 1, total do ordered[i] = incoming[slot].parts[i] or "" end
     incoming[slot] = nil
-    HandlePayload(bareSender, kind, table.concat(ordered))
+    HandlePayload(bareSender, kind, table.concat(ordered), id)
 end
 
 -- ---------------------------------------------------------------------------
@@ -714,7 +722,9 @@ function Sync.GuildNotesFor(name, realm)
     if not byAuthor then return {} end
 
     local out = {}
-    for _, entry in pairs(byAuthor) do out[#out + 1] = entry end
+    for _, entry in pairs(byAuthor) do
+        if not PN.Data.IsEmpty(entry) then out[#out + 1] = entry end
+    end
     table.sort(out, function(a, b) return (a.ts or 0) > (b.ts or 0) end)
     return out
 end

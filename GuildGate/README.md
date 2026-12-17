@@ -24,7 +24,7 @@ Built for **WoW Forever** (Interface 16001).
 
 ## First launch
 
-GuildGate offers a short guided tour once per account and add-on version. Choose **Start tour** to follow the highlighted controls, or **Skip** to dismiss it for this version. The guide waits until you are out of combat.
+GuildGate offers a short guided tour once per account and add-on version. Follow the highlighted controls or choose **Skip** to dismiss it for this version. The guide waits until you are out of combat.
 
 ## Getting started
 
@@ -36,6 +36,16 @@ The minimap button opens search. `/gate` opens settings.
 
 The guild window gets a **GuildGate** tab, which is where the services,
 needs and events boards live.
+
+## Removing a Gate Note
+
+Open a player’s Gate Note and choose **Remove Note** at the bottom left. Authors can remove their own saved text, tags, subtags and tracking. A regular author confirms in the footer. If other contributions remain, the Guild tab shows them. When the last one is gone, the record disappears from Search and Players we know.
+
+Members who meet the removal rank can choose **Remove Mine** or **Clear All Notes**. The second option requires a separate confirmation naming the player. It clears shared contributions on this player only. Services, Needs and calendar events are unaffected.
+
+Go to **J > GuildGate > gear > May clear all notes** to choose the required rank. The default is rank 1 and above (normally Officer and Guild Master). Set **Nobody (off)** to allow personal removal only. The guild master or a rank 1 officer can change this setting. Updated clients check the sender’s rank using the current guild roster.
+
+Guild-wide removal requires sending and receiving guild updates. Use 3.15.6 or later across the guild. Clients that are offline need to sync with the author or a permitted moderator who has the removal. Older versions and clients with sync disabled can retain copies. A small record of the player key, author where applicable, and removal time prevents old updates from restoring cleared content. New edits are still allowed.
 
 ## Tags
 
@@ -105,7 +115,7 @@ If you run [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper), GuildGate c
 
 ## Services
 
-Right-click **your own portrait** → Player Note → **Services**.
+Right-click **your own portrait** and choose **My Services and Needs**. Use the **Services** tab.
 
 List what you can make or do, and pick how you want paying: **Free**, **Gold**, **Mats**, or **Gold and Mats**. Add keywords so people find you when they search for something you didn't name exactly.
 

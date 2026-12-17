@@ -1,10 +1,10 @@
 -- GuildGate - the officer settings panel.
 --
--- Four rank thresholds, each a dropdown of this guild's OWN rank names plus
+-- Rank thresholds, each a dropdown of this guild's OWN rank names plus
 -- "Nobody" to turn the feature off. Only officers see the cog that opens it.
 --
--- These are this character's settings, not the guild's: the addon has no way
--- to make another player's client obey a rule set here. The panel says so.
+-- The note-clear threshold is shared. Existing listing and display
+-- preferences stay local.
 
 local ADDON_NAME, PN = ...
 PN.GuildSettings = PN.GuildSettings or {}
@@ -20,6 +20,8 @@ local DROP_W = 150
 local CONTENT_W = WIN_W - 28 - 12 - 38
 
 local ROWS = {
+    { key = "rankRemoveAll", label = "May clear all notes",
+      help = "Shared with the guild. Authors can always remove their own note." },
     { key = "rankService",   label = "May list a service",
       help = "Ranks at or above this may offer services on the guild page." },
     { key = "rankNeed",      label = "May post a need",
@@ -44,8 +46,11 @@ function GS.Refresh()
     if not win then return end
     local cfg = PN.Settings.Get()
     for _, row in ipairs(win.rows) do
-        local value = cfg[row.key]
+        local value = row.key=="rankRemoveAll" and PN.NoteRemoval.Threshold() or cfg[row.key]
         local name = PN.Ranks.NameFor(value)
+        for index,item in ipairs(row.drop.pnItems or {}) do
+            if item.value==value then row.drop.pnIndex,row.drop.pnValue=index,value break end
+        end
         PN.Skin.DropText(row.drop, value and value >= PN.Ranks.OFF and "Nobody (off)" or name)
         row.current:SetText("|cff9d9d9dnow:|r " .. (value and value >= PN.Ranks.OFF
             and "nobody" or name))
@@ -125,9 +130,7 @@ function GS.Build()
     note:SetJustifyH("LEFT")
     note:SetWordWrap(true)
     note:SetTextColor(0.55, 0.52, 0.47)
-    note:SetText("These apply to your own client. GuildGate cannot enforce a "
-        .. "rule on a guildmate's game, so agree the same settings with your "
-        .. "other officers.")
+    note:SetText("Clear All Notes defaults to rank 1 and above. The other rank choices apply only to your client.")
 
     local card = PN.Skin.Card(body, nil)
     card:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
@@ -164,7 +167,11 @@ function GS.Build()
 
         row.drop = PN.Skin.Dropdown(content, 150, Items(), function(value)
             if type(value) ~= "number" then return end
-            PN.Settings.Get()[spec.key] = value
+            if row.key=="rankRemoveAll" then
+                PN.NoteRemoval.SetThreshold(value)
+            else
+                PN.Settings.Get()[row.key] = value
+            end
             GS.Refresh()
             if PN.CalendarPane then PN.CalendarPane.Refresh() end
             -- The guild page gates on these, so redraw it now.
@@ -232,9 +239,7 @@ function GS.Build()
     gwNote:SetJustifyH("LEFT")
     gwNote:SetWordWrap(true)
     gwNote:SetTextColor(0.55, 0.52, 0.47)
-    gwNote:SetText("Unlike the ranks above, these DO travel to the rest "
-        .. "of the guild: one officer sets them and everyone sees the same "
-        .. "heading.")
+    gwNote:SetText("Heading changes are shared with guildmates using GuildGate.")
     local noteH = 24
     if gwNote.GetStringHeight then
         local ok, h = pcall(gwNote.GetStringHeight, gwNote)

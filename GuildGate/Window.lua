@@ -185,6 +185,7 @@ local function BuildNotePane(parent)
         if not (current.name and PN.Tracking) then return end
         PN.Tracking.Toggle(current.name, current.realm, current.hostile)
         Window.RefreshTracking()
+        Window.RefreshRemove()
     end)
     pane.eye:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -513,7 +514,7 @@ local function RecordMyself()
     local me = PN.MyFullName and PN.MyFullName()
     if not me or me == "" then return end
     local realm = GetRealmName and GetRealmName() or nil
-    local rec = PN.Data and PN.Data.GetOrCreate and PN.Data.GetOrCreate(me, realm)
+    local rec = PN.Data.Get(me,realm) or {}
     if type(rec) ~= "table" then return end
 
     local function try(fn, ...)
@@ -551,6 +552,7 @@ local function RecordMyself()
         rec.guild = nil
     end
 
+    if not rec.name then PN.Data.RememberAppearance(me,realm,rec) end
     rec.lastSeen = time()
 end
 
@@ -614,6 +616,7 @@ local function RefreshNotePane(pane)
 
     -- The eye reflects whoever this pane is now showing.
     if Window.RefreshTracking then pcall(Window.RefreshTracking) end
+    Window.RefreshRemove()
 
     pane.whoCard:SetHeight(math.max(76, 41 + math.ceil(pane.sub:GetStringHeight())))
     -- A side-tab change is not a request to discard an unsaved draft.
@@ -627,7 +630,8 @@ local function RefreshNotePane(pane)
         pane.addTag:Hide()
         pane.tagPick.pnValue = nil
         pane.tagScroll:SetVerticalScroll(0)
-        pane.scroll.edit:SetText(PN.Data.GetNote(current.name, current.realm) or "")
+        pane.savedText = PN.Data.GetNote(current.name, current.realm) or ""
+        pane.scroll.edit:SetText(pane.savedText)
         pane.scroll.edit:SetCursorPosition(0)
         pane.scroll:SetVerticalScroll(0)
     end
@@ -741,6 +745,7 @@ local function ShowPane(index)
         end
     end
     frame.activeTab = index
+    Window.RefreshRemove()
     frame.saveButton:SetShown(index == TAB_NOTE)
     frame.saveCloseButton:SetShown(index == TAB_NOTE)
     if tabs then Skin.SelectTab(tabs, index) end
@@ -815,6 +820,151 @@ function Window.RefreshGuild()
     if panes and panes[TAB_GUILD] then
         RefreshGuildPane(panes[TAB_GUILD])
     end
+end
+
+-- The personal action confirms in place. A guild clear always requires
+-- a separate decision for the player currently open in this window.
+local function CancelRemoval()
+    if not frame or not frame.removeButton then return end
+    frame.removeTarget = nil
+    frame.removeButton:SetText("Remove Note")
+    frame.removeCancel:Hide()
+    frame.removeDialog:Hide()
+end
+
+function Window.RefreshRemove()
+    if not frame or not frame.removeButton then return end
+    CancelRemoval()
+    local active = frame.activeTab==TAB_NOTE or frame.activeTab==TAB_GUILD
+    local name = current.name
+    frame.removeButton:SetShown(active and name ~= nil and
+        (PN.NoteRemoval.HasMine(name) or (PN.NoteRemoval.Allowed() and PN.NoteRemoval.HasAny(name))))
+end
+
+function Window.NoteChanged(key,reset,keepDraft)
+    if not frame or not frame:IsShown() or key ~= PN.Data.Key(current.name) then return end
+    local pane = panes[TAB_NOTE]
+    if reset then
+        local draft = keepDraft and pane.loadedKey == key and pane.scroll.edit:GetText()
+        if draft == pane.savedText then draft = nil end
+        pane.loadedKey = nil
+        RefreshNotePane(pane)
+        if draft then pane.scroll.edit:SetText(draft) end
+    elseif frame.activeTab==TAB_NOTE then
+        RefreshTagStrip(pane)
+        Window.RefreshTagChoices(pane)
+    end
+    if frame.activeTab==TAB_GUILD then Window.RefreshGuild() end
+    Window.RefreshRemove()
+end
+
+local function FinishRemoval(all)
+    if not frame:IsShown() or not frame.removeTarget or frame.removeTarget ~= PN.Data.Key(current.name) then
+        CancelRemoval()
+        return
+    end
+    if all and not (frame.removeDialog:IsShown() and frame.removeDialog.confirming) then return end
+    local name = current.name
+    CancelRemoval()
+    if not PN.NoteRemoval.Remove(name,all) then Window.RefreshRemove() return end
+    if not PN.NoteRemoval.HasAny(name) then frame:Hide()
+    else ShowPane(TAB_GUILD) end
+end
+
+local function BuildRemoval()
+    local function Button(parent,text,w)
+        local b=CreateFrame("Button",nil,parent,"UIPanelButtonTemplate")
+        b:SetSize(w,24)
+        b:SetText(text)
+        return b
+    end
+    local remove = Button(frame,"Remove Note",132)
+    remove:SetPoint("BOTTOMLEFT",frame,"BOTTOMLEFT",12,10)
+    local cancel = Button(frame,"Cancel",76)
+    cancel:SetPoint("LEFT",remove,"RIGHT",6,0)
+    frame.removeButton,frame.removeCancel = remove,cancel
+    local shield = CreateFrame("Frame","GuildGateNoteRemoval",frame)
+    shield:SetAllPoints(frame)
+    shield:SetFrameStrata("DIALOG")
+    shield:SetFrameLevel(frame:GetFrameLevel()+80)
+    shield:EnableMouse(true)
+    local shade=shield:CreateTexture(nil,"BACKGROUND")
+    shade:SetAllPoints()
+    shade:SetColorTexture(0,0,0,0.68)
+    local panel=Skin.Card(shield)
+    panel:SetPoint("CENTER")
+    panel:SetSize(428,194)
+    local heading=Label(panel,"",15,"GameFontNormalLarge")
+    heading:SetPoint("TOP",panel,"TOP",0,-18)
+    heading:SetWidth(390)
+    heading:SetTextColor(unpack(Skin.GOLD))
+    local message=Label(panel,"",13)
+    message:SetPoint("TOP",heading,"BOTTOM",0,-12)
+    message:SetWidth(382)
+    message:SetWordWrap(true)
+    message:SetTextColor(unpack(Skin.BODY))
+    local mine=Button(panel,"Remove Mine",130)
+    local all=Button(panel,"Clear All Notes",144)
+    local back=Button(panel,"Cancel",92)
+    mine:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",18,16)
+    back:SetPoint("BOTTOMRIGHT",panel,"BOTTOMRIGHT",-18,16)
+    shield.mine,shield.all,shield.cancel=mine,all,back
+    shield.message,shield.heading=message,heading
+    frame.removeDialog=shield
+    tinsert(UISpecialFrames,"GuildGateNoteRemoval")
+    shield:SetScript("OnHide",function(self) self.confirming=false;frame.removeTarget=nil end)
+    cancel:SetScript("OnClick",CancelRemoval)
+    back:SetScript("OnClick",CancelRemoval)
+    mine:SetScript("OnClick",function()
+        if shield:IsShown() and not shield.confirming then FinishRemoval(false) end
+    end)
+    local function Prompt(confirm)
+        panes[TAB_NOTE].scroll.edit:ClearFocus()
+        local name=current.name
+        shield.confirming=confirm
+        heading:SetText((confirm and "Clear all notes on " or "Remove a note on ") .. name .. "?")
+        message:SetText(confirm and
+            "This clears every contributor's shared note, tags, subtags and tracking for this player. You cannot undo this."
+            or "Remove Mine clears your text, tags, subtags and tracking. Clear All Notes also removes every guildmate's shared contributions for this player.")
+        mine:SetShown(not confirm)
+        mine:SetEnabled(PN.NoteRemoval.HasMine(name))
+        -- Move the destructive action out from under the first click.
+        all:ClearAllPoints()
+        if confirm then
+            all:SetSize(128,24)
+            all:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",18,16)
+        else
+            all:SetSize(144,24)
+            all:SetPoint("BOTTOM",panel,"BOTTOM",16,16)
+        end
+        all:SetText(confirm and "Yes, clear all" or "Clear All Notes")
+        panel:SetHeight(math.max(166,heading:GetStringHeight()+message:GetStringHeight()+98))
+        shield:Show()
+    end
+    all:SetScript("OnClick",function()
+        if not shield:IsShown() or not PN.NoteRemoval.Allowed() then Window.RefreshRemove() return end
+        if shield.confirming then FinishRemoval(true) else Prompt(true) end
+    end)
+    remove:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_TOP")
+        GameTooltip:AddLine("Remove Note")
+        GameTooltip:AddLine("Remove your text, tags, subtags and tracking for this player.",1,1,1,true)
+        if not Settings().guildSync then GameTooltip:AddLine("Sharing off. Only your local copy will change.",1,0.8,0.2,true) end
+        GameTooltip:Show()
+    end)
+    remove:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    remove:SetScript("OnClick",function()
+        if not current.name or not frame:IsShown() or shield:IsShown() then return end
+        if frame.removeTarget then FinishRemoval(false) return end
+        frame.removeTarget=PN.Data.Key(current.name)
+        if GameTooltip then GameTooltip:Hide() end
+        if PN.NoteRemoval.Allowed() then Prompt(false)
+        elseif PN.NoteRemoval.HasMine(current.name) then
+            remove:SetText("Confirm removal")
+            cancel:Show()
+        else CancelRemoval() end
+    end)
+    CancelRemoval()
 end
 
 local function SaveGeometry()
@@ -924,8 +1074,7 @@ local function Build()
     saveClose:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, 10)
     saveClose:SetText("Save and close")
     saveClose:SetScript("OnClick", function()
-        Window.Save()
-        frame:Hide()
+        if Window.Save() ~= false then frame:Hide() end
     end)
 
     local save = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -933,11 +1082,11 @@ local function Build()
     save:SetPoint("RIGHT", saveClose, "LEFT", -6, 0)
     save:SetText("Save")
     save:SetScript("OnClick", function()
-        Window.Save()
-        PN.Print("saved.")
+        if Window.Save() ~= false then PN.Print("saved.") end
     end)
 
     frame.saveButton, frame.saveCloseButton = save, saveClose
+    BuildRemoval()
 
     -- Note-pane buttons need the frame to exist, so they are wired here.
     local notePane = panes[TAB_NOTE]
@@ -970,6 +1119,7 @@ local function Build()
     notePane.subBox:SetScript("OnEnterPressed", function() notePane.addSub:Click() end)
 
     frame:SetScript("OnHide", function()
+        CancelRemoval()
         notePane.loadedKey = nil
         SaveGeometry()
     end)
@@ -998,6 +1148,7 @@ function Window.ApplyTag(text)
         Window.RefreshTagChoices(panes[TAB_NOTE])
     end
     if PN.Sync then PN.Sync.BroadcastTag(current.name, current.realm, text) end
+    Window.RefreshRemove()
     if PN.Plate then PN.Plate.Update() end
     return true
 end
@@ -1037,7 +1188,16 @@ function Window.Save()
     if not frame or not current.name then return end
     local notePane = panes[TAB_NOTE]
     if notePane and notePane.scroll then
-        PN.Data.SetNote(current.name, current.realm, notePane.scroll.edit:GetText())
+        local text = notePane.scroll.edit:GetText()
+        if not text:find("%S") and #PN.Data.TagList(current.name,current.realm)==0 then
+            if PN.NoteRemoval.HasMine(current.name) then return PN.NoteRemoval.Remove(current.name,false) end
+            PN.Data.Delete(current.name)
+            Window.RefreshRemove()
+            return true
+        end
+        PN.Data.SetNote(current.name, current.realm, text)
+        notePane.savedText=text
+        PN.NoteRemoval.Refresh(PN.Data.Key(current.name),false)
         if PN.Sync then PN.Sync.BroadcastNote(current.name, current.realm) end
     end
     if PN.Plate then PN.Plate.Update() end
