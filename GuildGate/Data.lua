@@ -729,9 +729,10 @@ function Data.Search(query, kind)
             end
             if matched then break end
         end
-        -- An empty query lists everyone who has any tag at all.
-        if needle == "" and rec.tags and next(rec.tags) then
-            matched = true
+        -- Name searches should also reach players who only have a note.
+        if kind == "both" and not Data.IsEmpty(rec) and
+            (rec.name or ""):lower():find(needle, 1, true) then
+            matched, why = true, nil
         end
         if matched then
             rec._key, rec._match = key, why

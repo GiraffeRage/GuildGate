@@ -320,6 +320,64 @@ local TOAST_CARD = 30          -- the card the text sits in
 -- that letting the badge grow with the text, as it did at 75px, is
 -- what made the border blurry.
 local TOAST_ICON_MAX = 66
+local function DressToast(toast)
+    -- The card. It starts part-way across the badge so its left edge
+    -- is hidden behind it, which is what sells the overhang.
+    local card = CreateFrame("Frame", nil, toast)
+    card:SetHeight(TOAST_CARD)
+    card:SetPoint("LEFT", toast, "LEFT", TOAST_ICON * 0.5, 0)
+    card:SetPoint("RIGHT", toast, "RIGHT", 0, 0)
+    if card.SetBackdrop or BackdropTemplateMixin then
+        local ok = pcall(function()
+            if not card.SetBackdrop then
+                Mixin(card, BackdropTemplateMixin)
+            end
+            card:SetBackdrop({
+                bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                edgeSize = 14,
+                insets = { left = 3, right = 3, top = 3, bottom = 3 },
+            })
+            card:SetBackdropColor(0, 0, 0, 0.85)
+        end)
+        if not ok then toast.__noBackdrop = true end
+    end
+    toast.card = card
+
+    -- The badge, ABOVE the card so the overlap reads the right way.
+    local badge = CreateFrame("Frame", nil, toast)
+    badge:SetSize(TOAST_ICON, TOAST_ICON)
+    badge:SetPoint("LEFT", toast, "LEFT", 0, 0)
+    DressBadge(badge, "Interface\\Icons\\INV_Misc_Spyglass_02")
+
+    FitRing(badge, TOAST_ICON)
+    FitArt(badge, TOAST_ICON)
+    if badge.SetFrameLevel and card.GetFrameLevel then
+        badge:SetFrameLevel((card:GetFrameLevel() or 2) + 2)
+    end
+    toast.badge = badge
+
+    -- Text clears the badge's overhang, and sits in the card.
+    local pad = TOAST_ICON * 0.5 + 12
+
+    -- The name: bold, and the thing the eye lands on first.
+    toast.name = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    toast.name:SetPoint("TOPLEFT", toast, "TOPLEFT", pad, -3)
+    toast.name:SetJustifyH("LEFT")
+
+    -- Level, then the tag: tooltip-ish, so smaller and less vibrant --
+    -- but on GameFontNormal, not Small, which was too fine to read.
+    toast.level = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    toast.level:SetPoint("TOPLEFT", toast.name, "BOTTOMLEFT", 0, -2)
+    toast.level:SetJustifyH("LEFT")
+    toast.level:SetTextColor(0.62, 0.60, 0.55)
+
+    toast.tag = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    toast.tag:SetPoint("TOPLEFT", toast.level, "BOTTOMLEFT", 0, -1)
+    toast.tag:SetJustifyH("LEFT")
+    toast.tag:SetTextColor(0.62, 0.60, 0.55)
+end
+
 local toast
 local function EnsureToast()
     if toast then return toast end
@@ -381,62 +439,7 @@ local function EnsureToast()
         store.alertPoint, store.alertX, store.alertY = point, x, y
     end)
 
-    -- The card. It starts part-way across the badge so its left edge
-    -- is hidden behind it, which is what sells the overhang.
-    local card = CreateFrame("Frame", nil, toast)
-    card:SetHeight(TOAST_CARD)
-    card:SetPoint("LEFT", toast, "LEFT", TOAST_ICON * 0.5, 0)
-    card:SetPoint("RIGHT", toast, "RIGHT", 0, 0)
-    if card.SetBackdrop or BackdropTemplateMixin then
-        local ok = pcall(function()
-            if not card.SetBackdrop then
-                Mixin(card, BackdropTemplateMixin)
-            end
-            card:SetBackdrop({
-                bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                edgeSize = 14,
-                insets = { left = 3, right = 3, top = 3, bottom = 3 },
-            })
-            card:SetBackdropColor(0, 0, 0, 0.85)
-        end)
-        if not ok then toast.__noBackdrop = true end
-    end
-    toast.card = card
-
-    -- The badge, ABOVE the card so the overlap reads the right way.
-    local badge = CreateFrame("Frame", nil, toast)
-    badge:SetSize(TOAST_ICON, TOAST_ICON)
-    badge:SetPoint("LEFT", toast, "LEFT", 0, 0)
-    DressBadge(badge, "Interface\\Icons\\INV_Misc_Spyglass_02")
-
-    FitRing(badge, TOAST_ICON)
-    FitArt(badge, TOAST_ICON)
-    if badge.SetFrameLevel and card.GetFrameLevel then
-        badge:SetFrameLevel((card:GetFrameLevel() or 2) + 2)
-    end
-    toast.badge = badge
-
-    -- Text clears the badge's overhang, and sits in the card.
-    local pad = TOAST_ICON * 0.5 + 12
-
-    -- The name: bold, and the thing the eye lands on first.
-    toast.name = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    toast.name:SetPoint("TOPLEFT", toast, "TOPLEFT", pad, -3)
-    toast.name:SetJustifyH("LEFT")
-
-    -- Level, then the tag: tooltip-ish, so smaller and less vibrant --
-    -- but on GameFontNormal, not Small, which was too fine to read.
-    toast.level = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    toast.level:SetPoint("TOPLEFT", toast.name, "BOTTOMLEFT", 0, -2)
-    toast.level:SetJustifyH("LEFT")
-    toast.level:SetTextColor(0.62, 0.60, 0.55)
-
-    toast.tag = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    toast.tag:SetPoint("TOPLEFT", toast.level, "BOTTOMLEFT", 0, -1)
-    toast.tag:SetJustifyH("LEFT")
-    toast.tag:SetTextColor(0.62, 0.60, 0.55)
-
+    DressToast(toast)
     return toast
 end
 
@@ -496,18 +499,11 @@ function Plate.PingTarget()
 end
 
 
---- Show the toast for one player. `seen` is the level we last wrote
---- down; `now` is what they are this moment. Either may be missing.
-function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath)
-    local f = EnsureToast()
-    -- A preview is the player asking to see it, so it ignores the
-    -- mute; a real alert in a dungeon does not.
-    if not f.__preview and AlertMutedHere() then return nil end
+local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     if iconPath and f.badge and f.badge.art then
         f.badge.art:SetTexture(iconPath)
     end
 
-    f.__who = name
     f.name:SetText(name or "?")
     f.name:SetTextColor(1, 0.82, 0)
 
@@ -541,30 +537,15 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath)
     end
     f:SetWidth(math.max(200, TOAST_ICON * 0.5 + 12 + w + 16))
 
-    -- Tall enough for all three lines; the badge stays taller than the
-    -- card, which is what makes the card look like it comes out of it.
-    -- Roomier around the text: 51px for 42px of text read cramped.
-    local need = 12
+    -- Use the actual line heights and the two gaps from EnsureToast.
+    -- The artwork has a size limit, but the label must never be clipped.
+    local need = 13
     for _, fs in ipairs({ f.name, f.level, f.tag }) do
-        if (fs:GetText() or "") ~= "" then
-            need = need + (fs:GetStringHeight() or 12) + 3
-        end
+        need = need + math.ceil(fs:GetStringHeight() or 0)
     end
-    -- The badge is capped at a size this ring art looks right at, so
-    -- the CARD is what has to stay under it -- a card taller than the
-    -- badge loses the overhang entirely.
-    local cardH = math.max(TOAST_CARD,
-        math.min(need, TOAST_ICON_MAX - 14))
+    local cardH = math.max(TOAST_CARD, need)
     f.card:SetHeight(cardH)
-
-    -- The badge must stay TALLER than the card, whatever the text
-    -- does to the card's height -- that overhang is the whole look.
-    -- But it is CAPPED: left to grow with the text it reached 75px,
-    -- which stretched the 53px border art past legibility and buried
-    -- the name underneath it.
-    -- A 1px overhang does not read as the card coming out of the
-    -- badge. Clear it properly on both sides.
-    local iconH = math.min(TOAST_ICON_MAX, math.max(TOAST_ICON, cardH + 20))
+    local iconH = math.min(TOAST_ICON_MAX, math.max(TOAST_ICON, cardH + 14))
     f.badge:SetSize(iconH, iconH)
     FitRing(f.badge, iconH)
     FitArt(f.badge, iconH)
@@ -578,10 +559,20 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath)
     local ringOver = iconH * (1 / RING_HOLE - 1) * 0.5
     local textX = iconH + ringOver + 8
     f.name:SetPoint("TOPLEFT", f, "TOPLEFT", textX,
-        -((iconH - cardH) * 0.5) - 4)
-    f:SetHeight(iconH)
+        -((math.max(iconH, cardH) - cardH) * 0.5) - 5)
+    f:SetHeight(math.max(iconH, cardH))
     f:SetWidth(math.max(200, textX + w + 16))
+end
 
+--- Show the toast for one player. `seen` is the level we last wrote
+--- down; `now` is what they are this moment. Either may be missing.
+function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath)
+    local f = EnsureToast()
+    -- A preview is the player asking to see it, so it ignores the
+    -- mute; a real alert in a dungeon does not.
+    if not f.__preview and AlertMutedHere() then return nil end
+    f.__who = name
+    PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     f:Show()
     -- Clickable while it is up: left targets, right dismisses.
     f:EnableMouse(true)
@@ -692,7 +683,7 @@ function Plate.PositionMarker()
 end
 
 -- ---------------------------------------------------------------------------
--- The shit list button
+-- The Kill list button
 -- ---------------------------------------------------------------------------
 
 --- A one-click "add this enemy" button over the target portrait.
@@ -711,6 +702,21 @@ end
 --- button trims it to 0.12-0.88 and lays a round border over the
 --- top, so the art's own square edges are never seen.
 Plate.SHITLIST_ICON = "Interface\\AddOns\\GuildGate\\Media\\ShitList64"
+
+-- The guide shares the actual artwork and layout, but never borrows
+-- the live widgets, installs their click handlers or starts a timer.
+function Plate.TourPreview(parent)
+    local button = CreateFrame("Frame", nil, parent)
+    button:SetSize(28, 28)
+    DressBadge(button, Plate.SHITLIST_ICON)
+    FitRing(button, 28)
+    FitArt(button, 28)
+    local alert = CreateFrame("Frame", nil, parent)
+    alert:SetSize(280, TOAST_ICON)
+    DressToast(alert)
+    PaintToast(alert, "Briar Moon", PN.Tags.TRACK, 60, 48, PN.Tags.IconPath(PN.Tags.TRACK))
+    return button, alert
+end
 
 local function EnsureShitList()
     if shitList then return shitList end
@@ -747,7 +753,7 @@ local function EnsureShitList()
             GameTooltip:Show()
             return
         end
-        GameTooltip:AddLine("Add to the shit list")
+        GameTooltip:AddLine("Adds to the Kill list")
         GameTooltip:AddLine("Tracks them, tags them Kill on Sight and",
             0.8, 0.8, 0.8)
         GameTooltip:AddLine("writes the date in your note for them.",
@@ -822,10 +828,10 @@ function Plate.AddToShitList(name, realm)
         end
     end
 
-    -- "Added to shit list on <date> at <short time>", on the note's
+    -- "Added to the Kill list on <date> at <short time>", on the note's
     -- first free line. date() is the client's own clock, so this reads
     -- the same way the rest of the UI writes times.
-    local stamp = ("Added to shit list on %s at %s")
+    local stamp = ("Added to the Kill list on %s at %s")
         :format(date("%d/%m/%Y"), date("%H:%M"))
     if PN.Data and PN.Data.GetOrCreate then
         local okRec, rec = pcall(PN.Data.GetOrCreate, name, realm)

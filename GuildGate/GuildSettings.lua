@@ -46,9 +46,7 @@ function GS.Refresh()
     for _, row in ipairs(win.rows) do
         local value = cfg[row.key]
         local name = PN.Ranks.NameFor(value)
-        if row.drop.SetText then
-            row.drop:SetText(value and value >= PN.Ranks.OFF and "Nobody (off)" or name)
-        end
+        PN.Skin.DropText(row.drop, value and value >= PN.Ranks.OFF and "Nobody (off)" or name)
         row.current:SetText("|cff9d9d9dnow:|r " .. (value and value >= PN.Ranks.OFF
             and "nobody" or name))
     end
@@ -72,9 +70,9 @@ function GS.Refresh()
         end
         win.theBox:SetChecked(PN.GuildTitle.UsesThe())
     end
-    if win.fontDrop and win.fontDrop.SetText and PN.GuildTitle then
+    if win.fontDrop and PN.GuildTitle then
         local entry = PN.GuildTitle.FontById(PN.GuildTitle.Font())
-        pcall(win.fontDrop.SetText, win.fontDrop, entry.label)
+        PN.Skin.DropText(win.fontDrop, entry.label)
     end
 end
 
@@ -168,6 +166,7 @@ function GS.Build()
             if type(value) ~= "number" then return end
             PN.Settings.Get()[spec.key] = value
             GS.Refresh()
+            if PN.CalendarPane then PN.CalendarPane.Refresh() end
             -- The guild page gates on these, so redraw it now.
             if PN.GuildTab and PN.GuildTab.Fill then pcall(PN.GuildTab.Fill) end
             if PN.GuildTab and PN.GuildTab.RefreshBadge then pcall(PN.GuildTab.RefreshBadge) end
@@ -177,6 +176,9 @@ function GS.Build()
         row.current = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         row.current:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -2)
         row.current:SetTextColor(unpack(PN.Skin.MUTED))
+        row.current:SetWidth(CONTENT_W - DROP_W - 24)
+        row.current:SetWordWrap(false)
+        row.current:SetJustifyH("LEFT")
 
         row.help = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         row.help:SetPoint("TOPLEFT", row.current, "BOTTOMLEFT", 0, -2)

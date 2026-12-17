@@ -4,7 +4,7 @@
 
 local ADDON_NAME, PN = ...
 
-PN.VERSION = "1.0.0"
+PN.VERSION = "3.15.5"
 do
     local GetMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     if type(GetMeta) == "function" then
@@ -34,6 +34,10 @@ frame:SetScript("OnEvent", function(_, event)
         if PN.GuildTab and PN.GuildTab.RefreshTitle then
             pcall(PN.GuildTab.RefreshTitle)
         end
+        if PN.GuildTab then pcall(PN.GuildTab.RefreshBadge) end
+        if PN.CalendarPane and PN.CalendarPane.__Window() and PN.CalendarPane.__Window():IsShown() then
+            pcall(PN.CalendarPane.Refresh)
+        end
         if PN.Options and PN.Options.Load then
             pcall(PN.Options.Load)
         end
@@ -43,7 +47,9 @@ frame:SetScript("OnEvent", function(_, event)
     PN.Settings.Get()
 
     PN.Menu.Register()
-    PN.Sync.Register()
+    if not PN.Sync.Register() then
+        PN.Print("Could not register guild sync. Incoming proposals and listings may be unavailable.")
+    end
 
     -- Move notes and tags onto the key the corrected name rule gives, for
     -- records an older build filed under a wrong one. Safe and silent: it
@@ -73,7 +79,8 @@ frame:SetScript("OnEvent", function(_, event)
 
     -- Reclaim any of this character's own services that an older build filed
     -- as a guildmate's under a truncated name. Harmless once there are none.
-    if PN.Services and PN.Services.PurgeSelfEchoes then
+    if PN.Services and PN.Services.PurgeSelfEchoes then
+
         -- Two counts: reclaimed as your own, and dropped as exact
         -- duplicates. The single-count version that used to shadow this
         -- function deleted rather than reclaimed; see Services.lua.
@@ -109,11 +116,13 @@ frame:SetScript("OnEvent", function(_, event)
         end
     end
     PN.Search.ApplyButtonSettings()
-    PN.GuildTab.Start()
+    PN.GuildTab.Start()
+
     -- The calendar needs the roster to know who may propose and who may
     -- answer, and the roster arrives after login rather than with it.
     if PN.Ranks and PN.Ranks.Scan then pcall(PN.Ranks.Scan, true) end
     if PN.Calendar and PN.Calendar.Sweep then pcall(PN.Calendar.Sweep) end
+    if PN.Calendar then pcall(PN.Calendar.RepairReviews) end
     if PN.Items and PN.Items.Start then PN.Items.Start() end
     PN.Plate.Update()
     -- The roster lands a moment after login; re-read it, then put the
@@ -129,11 +138,16 @@ frame:SetScript("OnEvent", function(_, event)
 
 
     -- Ask the guild what they have, once we are actually in the world.
-    if PN.Settings.Get().guildSync and IsInGuild and IsInGuild() then
-        C_Timer.After(5, function() pcall(PN.Sync.RequestAll) end)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(5, function()
+            if IsInGuild and IsInGuild() and PN.Settings.Get().guildSync then
+                PN.Calendar.BroadcastMine()
+                PN.Sync.RequestAll()
+            end
+        end)
     end
 
     PN.Print(string.format(
-        "v%s loaded. Right-click a player for notes and tags, or /gate for settings.",
+        "v%s loaded. Right-click a portrait for GuildGate options. Right-click the GuildGate minimap button for settings.",
         tostring(PN.VERSION)))
 end)

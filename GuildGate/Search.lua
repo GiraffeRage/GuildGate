@@ -268,6 +268,14 @@ function RefreshResults()
     for _, row in ipairs(win.rows) do row:Hide() end
 
     local query = win.box:GetText() or ""
+    local filter = table.concat({win.mode or "", query, win.kind or "", win.priceFilter or "",
+        win.acquireFilter or "", tostring(PN.Settings.Get().searchGuildOnly),
+        tostring(PN.Settings.Get().searchTrackedOnly)}, "\031")
+    if win.lastFilter ~= filter then
+        win.scroll:SetVerticalScroll(0)
+        win.lastFilter = filter
+        win.expanded = nil
+    end
     local kind = win.kind or "Both"
     local y = 0
     local count = 0
@@ -286,8 +294,7 @@ function RefreshResults()
             if keepPrice and keepHow then
                 shown = shown + 1
                 local row = BuildRow(shown)
-                row:SetPoint("TOPLEFT", win.content, "TOPLEFT", 0, -y)
-                row:SetWidth(math.max(win.scroll:GetWidth() - 8, 100))
+                PN.Skin.PlaceRow(row, y)
                 row.name:SetText(offer.title)
                 row.name:SetTextColor(0.9, 0.9, 0.95)
                 row.portrait:Hide()      -- a service has no face
@@ -342,15 +349,17 @@ function RefreshResults()
                     row.arrow:SetText("+")
                 end
 
-                local rowH = 36
+                local top = 10 + math.max(14, PN.Skin.RowText(row.name, row, 40, 6, 26, open == true))
+                local rowH = top + math.max(12, PN.Skin.RowText(row.detail, row, 40, top, 14, open == true)) + 8
                 if open then
-                    rowH = 36 + (row.more:GetStringHeight() or 14) + 8
+                    rowH = rowH + PN.Skin.RowText(row.more, row, 40, rowH, 14, true) + 8
                 end
                 row:SetHeight(rowH)
 
                 row:SetScript("OnClick", function()
                     win.expanded = win.expanded or {}
                     win.expanded[key] = not win.expanded[key]
+                    win.content.focusRow = row
                     RefreshResults()
                 end)
 
@@ -391,9 +400,7 @@ function RefreshResults()
 
         for i, rec in ipairs(found) do
             local row = BuildRow(i)
-            row:SetPoint("TOPLEFT", win.content, "TOPLEFT", 0, -y)
-            row:SetWidth(math.max(win.scroll:GetWidth() - 8, 100))
-
+            PN.Skin.PlaceRow(row, y)
             local r, g, b = ClassColor(rec.classFile)
             row.name:SetText(rec.name or "?")
             row.name:SetTextColor(r, g, b)
@@ -402,10 +409,11 @@ function RefreshResults()
             row.more:Hide()
             row.arrow:SetText("")
             row.icon:Hide()        -- the portrait takes this spot for players
-            row:SetHeight(36)
+            row:SetHeight(44)
             row.portrait:Show()
             row.name:ClearAllPoints()
             row.name:SetPoint("TOPLEFT", row.portrait, "TOPRIGHT", 8, -1)
+            local nameH = PN.Skin.RowText(row.name, row, 41, 6, 10, false)
             row.portrait:Update({
                 raceFile = rec.raceFile, sex = rec.sex, classFile = rec.classFile,
             })
@@ -418,22 +426,24 @@ function RefreshResults()
             if rec.zone then bits[#bits + 1] = rec.zone end
             row.detail:SetText(#bits > 0 and table.concat(bits, "  -  ") or "nothing else recorded")
 
-            local recName, recRealm = rec.name, rec.realm
+            local detailTop = 10 + math.max(14, nameH)
+            local detailH = PN.Skin.RowText(row.detail, row, 41, detailTop, 10, false)
+            row:SetHeight(math.max(44, detailTop + detailH + 7))
+            local recName, recRealm, hostile = rec.name, rec.realm, rec.faction == "hostile"
             row:SetScript("OnClick", function()
                 -- Picking a result finishes the search, so close it rather
                 -- than leaving it stacked over the note window.
                 if win then win:Hide() end
-                PN.Window.OpenForPlayer(recName, recRealm, false)
+                PN.Window.OpenForPlayer(recName, recRealm, hostile)
             end)
             row:Show()
-            y = y + 40
+            y = y + row:GetHeight() + 4
             count = i
         end
     end
 
     win.summary:SetText(count == 0 and "Nothing matched." or (count .. " found"))
-    win.content:SetHeight(math.max(y, 10))
-    win.content:SetWidth(math.max(win.scroll:GetWidth(), 10))
+    win.content:Finish(math.max(y - 4, 1))
 end
 
 local function BuildWindow()
@@ -442,8 +452,8 @@ local function BuildWindow()
     local cfg = Settings()
     win = PN.Skin.Window("GuildGateSearchFrame", UIParent, "GuildGate", ADDON_ICON)
     -- Your own settings, reachable from here too.
-    PN.Skin.SettingsCog(win)
-    win:SetSize(500, 440)
+    win.settingsCog = PN.Skin.SettingsCog(win)
+    win:SetSize(550, 480)
     win:SetPoint(cfg.searchPoint or "CENTER", UIParent, cfg.searchPoint or "CENTER",
         cfg.searchX or 0, cfg.searchY or 0)
     win:SetFrameStrata("DIALOG")
@@ -465,22 +475,6 @@ local function BuildWindow()
     }, function(i)
         Search.SetMode(i == 2 and "Services" or "Players")
     end, 40)
-
-    -- The gear, as specced, opening the full settings.
-    local gear = CreateFrame("Button", nil, win)
-    gear:SetSize(22, 22)
-    gear:SetPoint("TOPRIGHT", win, "TOPRIGHT", -32, -4)
-    gear:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
-    gear:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight")
-    gear:SetScript("OnClick", function()
-        if PN.Options then PN.Options.Toggle() end
-    end)
-    gear:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Settings")
-        GameTooltip:Show()
-    end)
-    gear:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Body, inside the template's inset where there is one.
     local body = CreateFrame("Frame", nil, win)
@@ -507,7 +501,13 @@ local function BuildWindow()
     local box = PN.Skin.SearchBox(queryCard, "tag, subtag or name")
     box:SetWidth(190)
     box:SetPoint("TOPLEFT", queryCard, "TOPLEFT", 18, -32)
-    box:SetScript("OnTextChanged", function() RefreshResults() end)
+    box:SetScript("OnTextChanged", function(self)
+        if win.pick and win.pick.pnValue and self:GetText() ~= win.pick.pnValue then
+            win.pick.pnValue = nil
+            PN.Skin.DropText(win.pick, "Pick a tag")
+        end
+        RefreshResults()
+    end)
     win.box = box
 
     -- The tags that can be picked, for the current match kind. Rebuilt
@@ -527,7 +527,7 @@ local function BuildWindow()
 
     -- Players only: which field of theirs to match on. A dropdown, like the
     -- note window's tag picker, rather than a button that cycles blind.
-    local kindDrop = PN.Skin.Dropdown(queryCard, 96, {
+    local kindDrop = PN.Skin.Dropdown(queryCard, 184, {
         { text = "Both",    value = "Both" },
         { text = "Tags",    value = "Tags" },
         { text = "Subtags", value = "Subtags" },
@@ -577,11 +577,13 @@ local function BuildWindow()
     win.guildOnly = guildOnly
 
     -- Known tags, so the player can pick instead of typing.
-    local pick = PN.Skin.Dropdown(queryCard, 112, TagItems(), function(value)
+    local pick = PN.Skin.Dropdown(queryCard, 184, TagItems(), function(value)
         if value then
             win.box:SetText(value)
-            RefreshResults()
+        else
+            win.box:SetText("")
         end
+        RefreshResults()
     end, "Pick a tag")
     -- Under the kind dropdown, not beside it: stacked, each keeps
     -- its full width and the box gets the row back.
@@ -624,7 +626,7 @@ local function BuildWindow()
     for _, kind in ipairs((PN.Services and PN.Services.PRICE_KINDS) or {}) do
         priceItems[#priceItems + 1] = { text = kind, value = kind }
     end
-    local priceFilter = PN.Skin.Dropdown(queryCard, 116, priceItems, function(value)
+    local priceFilter = PN.Skin.Dropdown(queryCard, 184, priceItems, function(value)
         win.priceFilter = (value ~= "" and value) or nil
         RefreshResults()
     end, "Any payment")
@@ -643,7 +645,7 @@ local function BuildWindow()
     for _, kind in ipairs((PN.Services and PN.Services.ACQUIRE_KINDS) or {}) do
         acquireItems[#acquireItems + 1] = { text = kind, value = kind }
     end
-    local acquireFilter = PN.Skin.Dropdown(queryCard, 132, acquireItems, function(value)
+    local acquireFilter = PN.Skin.Dropdown(queryCard, 184, acquireItems, function(value)
         win.acquireFilter = (value ~= "" and value) or nil
         RefreshResults()
     end, "Any method")
@@ -720,16 +722,12 @@ local function BuildWindow()
     well:SetPoint("TOPLEFT", listCard, "TOPLEFT", 11, -28)
     well:SetPoint("BOTTOMRIGHT", listCard, "BOTTOMRIGHT", -11, 10)
 
-    local scroll = CreateFrame("ScrollFrame", nil, well, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", well, "TOPLEFT", 7, -6)
-    scroll:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -26, 6)
-    local content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(10, 10)
-    scroll:SetScrollChild(content)
+    local content, scroll = PN.Skin.ScrollList(well, 6, 6, 7, 23)
     win.scroll, win.content, win.rows = scroll, content, {}
 
     Search.SetMode("Players")
 
+    win.RefreshTags = function() win.pick:SetItems(TagItems()) end
     Search.window = win
     return win
 end
@@ -767,6 +765,7 @@ function Search.SetMode(mode)
             or "item, keyword or crafter")
     end
     win.box:SetText("")
+    if win.RefreshTags and players then win.RefreshTags() end
 
     RefreshResults()
 end
@@ -777,6 +776,7 @@ function Search.Toggle()
         win:Hide()
     else
         win:Show()
+        win.RefreshTags()
         if win.Raise then pcall(win.Raise, win) end
         RefreshResults()
         win.box:SetFocus()

@@ -36,7 +36,7 @@ local EDIT_INSET = 6
 -- as a column.
 local CONTROL_W = 180
 
-local MIN_W, MIN_H = 420, 470
+local MIN_W, MIN_H = 540, 500
 local MAX_W, MAX_H = 1000, 800
 
 local frame, tabs, panes
@@ -72,7 +72,7 @@ end
 -- A multi-line edit box inside a scroll frame. ScrollingEditBoxTemplate is
 -- only declared in XML on this client, so this is built the classic way.
 local function MakeTextArea(parent)
-    local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    local scroll = CreateFrame("ScrollFrame", nil, parent)
 
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetMultiLine(true)
@@ -88,7 +88,7 @@ local function MakeTextArea(parent)
     edit:SetShadowOffset(0, 0)
     edit:SetShadowColor(0, 0, 0, 0)
     edit:SetWidth(100)    -- replaced on layout
-    edit:SetHeight(200)   -- grown to fit the text below; never 0
+    -- A multiline EditBox grows to its text. The well accepts clicks below the text.
     edit:EnableMouse(true)
     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     -- Keep the caret in view while typing past the bottom.
@@ -111,6 +111,7 @@ local function MakeTextArea(parent)
     end
 
     scroll:SetScrollChild(edit)
+    Skin.GoldBar(scroll, edit)
     scroll.edit = edit
 
     -- Clicking the sheet anywhere starts writing. Without this only the
@@ -123,13 +124,13 @@ local function MakeTextArea(parent)
         -- Only clicks that missed the box itself reach here; a click on the
         -- text is handled by the EditBox and places the caret there.
         e:SetFocus()
-        e:SetCursorPosition(e:GetNumLetters() or 0)
+        e:SetCursorPosition(#e:GetText())
     end)
     if parent and parent.EnableMouse then
         parent:EnableMouse(true)
         parent:SetScript("OnMouseDown", function()
             edit:SetFocus()
-            edit:SetCursorPosition(edit:GetNumLetters() or 0)
+            edit:SetCursorPosition(#edit:GetText())
         end)
     end
 
@@ -203,6 +204,9 @@ local function BuildNotePane(parent)
     -- the name floating halfway down the face beside it.
     pane.header = Label(who, "", 15, "GameFontNormalLarge")
     pane.header:SetPoint("TOPLEFT", pane.portrait, "TOPRIGHT", 10, 2)
+    pane.header:SetPoint("TOPRIGHT", who, "TOPRIGHT", -120, -10)
+    pane.header:SetJustifyH("LEFT")
+    pane.header:SetWordWrap(false)
     pane.header:SetTextColor(unpack(Skin.HEADING))
 
     -- The tracking toggle sits in the section's own top-right corner,
@@ -222,7 +226,7 @@ local function BuildNotePane(parent)
     pane.sub:SetTextColor(unpack(Skin.MUTED))
     -- Under the NAME, not the eye: the eye has moved to the right edge.
     pane.sub:SetPoint("TOPLEFT", pane.header, "BOTTOMLEFT", 0, -3)
-    pane.sub:SetPoint("RIGHT", who, "RIGHT", -12, 0)
+    pane.sub:SetPoint("TOPRIGHT", pane.header, "BOTTOMRIGHT", 108, -3)
     pane.sub:SetJustifyH("LEFT")
     -- Two lines now: the details run, then "last seen in ..." under it.
     pane.sub:SetJustifyV("TOP")
@@ -236,10 +240,14 @@ local function BuildNotePane(parent)
     pane.tagCard = tagCard
     Skin.CardTitle(tagCard, "Tags")
 
-    pane.tagHolder = CreateFrame("Frame", nil, tagCard)
-    pane.tagHolder:SetPoint("TOPLEFT", tagCard, "TOPLEFT", 12, -28)
-    pane.tagHolder:SetPoint("RIGHT", tagCard, "RIGHT", -12, 0)
-    pane.tagHolder:SetHeight(22)
+    pane.tagScroll = CreateFrame("ScrollFrame", nil, tagCard)
+    pane.tagScroll:SetPoint("TOPLEFT", tagCard, "TOPLEFT", 12, -28)
+    pane.tagScroll:SetPoint("TOPRIGHT", tagCard, "TOPRIGHT", -30, -28)
+    pane.tagScroll:SetHeight(22)
+    pane.tagHolder = CreateFrame("Frame", nil, pane.tagScroll)
+    pane.tagHolder:SetSize(math.max(1, pane.tagScroll:GetWidth()), 22)
+    pane.tagScroll:SetScrollChild(pane.tagHolder)
+    Skin.GoldBar(pane.tagScroll, pane.tagHolder)
     pane.tagButtons = {}
 
     -- Picking a tag: a dropdown of everything that applies to this player,
@@ -257,7 +265,7 @@ local function BuildNotePane(parent)
                 Window.ApplyTag(value)
             end
         end, "Choose a tag...")
-    pane.tagPick:SetPoint("TOPLEFT", pane.tagHolder, "BOTTOMLEFT", 0, -8)
+    pane.tagPick:SetPoint("TOPLEFT", pane.tagScroll, "BOTTOMLEFT", 0, -8)
 
     -- Only shown once Custom Tag is picked.
     pane.tagBox = PN.Skin.SearchBox(tagCard, "your own words")
@@ -292,6 +300,9 @@ local function BuildNotePane(parent)
     pane.subHint = Label(tagCard, "select a tag above first", 10)
     pane.subHint:SetTextColor(unpack(Skin.MUTED))
     pane.subHint:SetPoint("LEFT", pane.addSub, "RIGHT", 10, 0)
+    pane.subHint:SetPoint("RIGHT", tagCard, "RIGHT", -10, 0)
+    pane.subHint:SetJustifyH("LEFT")
+    pane.subHint:SetWordWrap(false)
 
     -- Card 3: the note. Fills whatever height is left.
     local noteCard = Skin.Card(pane, MARK_NOTE)
@@ -376,7 +387,10 @@ local function RefreshTagStrip(pane)
         b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         b.text:SetText(tagName)
         b.text:SetTextColor(color.r, color.g, color.b)
-        local chipW = b.text:GetStringWidth() + 26
+        b.text:SetWidth(0)
+        b.text:SetWordWrap(false)
+        local chipW = math.min(b.text:GetStringWidth() + 26, math.max(44, pane.tagScroll:GetWidth() - 4))
+        b.text:SetWidth(chipW - 26)
         b:SetWidth(chipW)
         -- Remember the widest chip in each column so the next column can
         -- start clear of it. Placement happens in a second pass below.
@@ -391,11 +405,15 @@ local function RefreshTagStrip(pane)
         b.edge:SetVertexColor(color.r, color.g, color.b, selected and 0.90 or 0.45)
 
         b.tagName = tagName
-        b:SetScript("OnClick", function(self)
-            -- A real if: "(x == y) and nil or y" can never return nil,
-            -- because "true and nil" is falsy and the "or" then hands the
-            -- value straight back. Clicking a chosen tag again left it
-            -- chosen instead of clearing it.
+        b:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then
+                PN.Data.RemoveTag(current.name, current.realm, self.tagName)
+                if pane.selectedTag == self.tagName then pane.selectedTag = nil end
+                RefreshTagStrip(pane)
+                Window.RefreshTagChoices(pane)
+                if PN.Plate then PN.Plate.Update() end
+                return
+            end
             if pane.selectedTag == self.tagName then
                 pane.selectedTag = nil
             else
@@ -415,15 +433,6 @@ local function RefreshTagStrip(pane)
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        b:SetScript("OnMouseUp", function(self, button)
-            if button == "RightButton" then
-                PN.Data.RemoveTag(current.name, current.realm, self.tagName)
-                if pane.selectedTag == self.tagName then pane.selectedTag = nil end
-                RefreshTagStrip(pane)
-                if Window.RefreshTagChoices then Window.RefreshTagChoices(pane) end
-                if PN.Plate then PN.Plate.Update() end
-            end
-        end)
         b:Show()
     end
 
@@ -432,6 +441,7 @@ local function RefreshTagStrip(pane)
     -- Place the chips now that each column's width is known: a column's x
     -- depends on every chip measured in the columns before it, so this
     -- cannot happen in the same pass that sets their text.
+    pane.tagHolder:SetWidth(math.max(1, pane.tagScroll:GetWidth()))
     local avail = pane.tagHolder:GetWidth() or 0
     if avail < 40 then
         avail = (pane.tagCard and (pane.tagCard:GetWidth() - 24)) or 0
@@ -465,9 +475,12 @@ local function RefreshTagStrip(pane)
         if b:IsShown() and b.pnDepth then deepest = math.max(deepest, b.pnDepth) end
     end
     local rows = math.max(1, deepest)
-    pane.tagHolder:SetHeight(rows * TAG_ROW_H - 3)
+    pane.tagHolder:SetHeight(rows * TAG_ROW_H)
+    local visible = math.min(rows, math.max(1, math.floor((pane:GetHeight() - TAG_CARD_BASE - pane.whoCard:GetHeight() - 109) / TAG_ROW_H)))
+    pane.tagScroll:SetHeight(visible * TAG_ROW_H)
+    pane.tagScroll.SyncGoldBar()
     if pane.tagCard then
-        pane.tagCard:SetHeight(TAG_CARD_BASE + rows * TAG_ROW_H)
+        pane.tagCard:SetHeight(TAG_CARD_BASE + visible * TAG_ROW_H)
     end
 
     if #tagNames == 0 then
@@ -602,8 +615,22 @@ local function RefreshNotePane(pane)
     -- The eye reflects whoever this pane is now showing.
     if Window.RefreshTracking then pcall(Window.RefreshTracking) end
 
-    pane.scroll.edit:SetText(PN.Data.GetNote(current.name, current.realm) or "")
-    pane.scroll.edit:SetCursorPosition(0)
+    pane.whoCard:SetHeight(math.max(76, 41 + math.ceil(pane.sub:GetStringHeight())))
+    -- A side-tab change is not a request to discard an unsaved draft.
+    local key = PN.Data.Key(current.name, current.realm)
+    if pane.loadedKey ~= key then
+        pane.loadedKey = key
+        pane.selectedTag = nil
+        pane.tagBox:SetText("")
+        pane.subBox:SetText("")
+        pane.tagBox:Hide()
+        pane.addTag:Hide()
+        pane.tagPick.pnValue = nil
+        pane.tagScroll:SetVerticalScroll(0)
+        pane.scroll.edit:SetText(PN.Data.GetNote(current.name, current.realm) or "")
+        pane.scroll.edit:SetCursorPosition(0)
+        pane.scroll:SetVerticalScroll(0)
+    end
     RefreshTagStrip(pane)
     Window.RefreshTagChoices(pane)
 end
@@ -624,7 +651,7 @@ local function BuildGuildPane(parent)
     pane.hint = Label(card, "", 11)
     pane.hint:SetTextColor(unpack(Skin.MUTED))
     pane.hint:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -28)
-    pane.hint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    pane.hint:SetPoint("TOPRIGHT", card, "TOPRIGHT", -12, -28)
     pane.hint:SetJustifyH("LEFT")
 
     local well = Skin.Parchment(card)
@@ -632,13 +659,7 @@ local function BuildGuildPane(parent)
     well:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -11, 10)
     pane.well = well
 
-    pane.scroll = CreateFrame("ScrollFrame", nil, well, "UIPanelScrollFrameTemplate")
-    pane.scroll:SetPoint("TOPLEFT", well, "TOPLEFT", 7, -6)
-    pane.scroll:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -24, 6)
-
-    pane.content = CreateFrame("Frame", nil, pane.scroll)
-    pane.content:SetSize(10, 10)
-    pane.scroll:SetScrollChild(pane.content)
+    pane.content, pane.scroll = Skin.ScrollList(well, 6, 6, 7, 24)
     pane.rows = {}
 
     return pane
@@ -653,7 +674,7 @@ local function RefreshGuildPane(pane)
         pane.hint:SetText(current.name
             and ("No guildmate has written about " .. current.name .. " yet.")
             or "Open a player to see what your guild recorded.")
-        pane.content:SetHeight(10)
+        pane.content:Finish(1)
         return
     end
     pane.hint:SetText(string.format("%d guildmate%s wrote about %s:",
@@ -678,28 +699,31 @@ local function RefreshGuildPane(pane)
             row.body:SetPoint("TOPLEFT", row.who, "BOTTOMLEFT", 0, -2)
             row.tags = Label(row, "", 11)
             row.tags:SetPoint("TOPLEFT", row.body, "BOTTOMLEFT", 0, -2)
+            row.tags:SetJustifyH("LEFT")
+            row.tags:SetWordWrap(true)
             pane.rows[i] = row
         end
 
-        row:SetPoint("TOPLEFT", pane.content, "TOPLEFT", 0, -y)
-        row:SetWidth(pane.scroll:GetWidth() - 8)
+        Skin.PlaceRow(row, y)
         row.who:SetText("|cff1a4f7a" .. (entry.author or "?") .. "|r")
-        row.body:SetWidth(pane.scroll:GetWidth() - 16)
+        row.who:SetJustifyH("LEFT")
         row.body:SetText(entry.note ~= "" and entry.note or "|cff6b5b45(tags only)|r")
 
         local decorated = {}
         for _, tagName in ipairs(entry.tags or {}) do
             decorated[#decorated + 1] = PN.Tags.Decorate(tagName, 12)
         end
+        row.tags:SetShown(#decorated > 0)
         row.tags:SetText(table.concat(decorated, " "))
 
-        local h = 18 + row.body:GetStringHeight() + (#decorated > 0 and 18 or 0)
+        local h = 4 + Skin.RowText(row.who, row, 4, 2, 8, true)
+        h = h + 4 + Skin.RowText(row.body, row, 4, h, 8, true)
+        if #decorated > 0 then h = h + Skin.RowText(row.tags, row, 4, h, 8, true) + 4 end
         row:SetHeight(h)
         y = y + h + 8
         row:Show()
     end
-    pane.content:SetHeight(math.max(y, 10))
-    pane.content:SetWidth(pane.scroll:GetWidth())
+    pane.content:Finish(y)
 end
 
 -- ---------------------------------------------------------------------------
@@ -717,6 +741,8 @@ local function ShowPane(index)
         end
     end
     frame.activeTab = index
+    frame.saveButton:SetShown(index == TAB_NOTE)
+    frame.saveCloseButton:SetShown(index == TAB_NOTE)
     if tabs then Skin.SelectTab(tabs, index) end
     if index == TAB_NOTE then RefreshNotePane(panes[TAB_NOTE]) end
     if index == TAB_GUILD then RefreshGuildPane(panes[TAB_GUILD]) end
@@ -808,11 +834,7 @@ local function LayoutPanes()
         local sf = notePane.scroll
         local edit = sf.edit
         edit:SetWidth(math.max(20, (sf:GetWidth() or 100) - 8))
-        -- Fill the visible sheet, so clicking anywhere on the parchment puts
-        -- the caret in the note rather than landing on nothing. A multi-line
-        -- EditBox scrolls its own content, and OnCursorChanged keeps the
-        -- caret in view, so this height does not need to track the text.
-        edit:SetHeight(math.max(40, sf:GetHeight() or 0))
+        sf.SyncGoldBar()
     end
 end
 
@@ -825,7 +847,7 @@ local function Build()
     frame = Skin.Window("GuildGateFrame", UIParent, "GuildGate", ADDON_ICON)
     -- Your own settings, reachable from here too.
     Skin.SettingsCog(frame)
-    frame:SetSize(cfg.windowWidth or 560, cfg.windowHeight or 520)
+    frame:SetSize(math.max(MIN_W, cfg.windowWidth or 560), math.max(MIN_H, cfg.windowHeight or 520))
     frame:SetPoint(cfg.windowPoint or "CENTER", UIParent, cfg.windowPoint or "CENTER",
         cfg.windowX or 0, cfg.windowY or 0)
     frame:SetFrameStrata("DIALOG")
@@ -856,7 +878,16 @@ local function Build()
         SaveGeometry()
         LayoutPanes()
     end)
-    frame:SetScript("OnSizeChanged", LayoutPanes)
+    frame:SetScript("OnSizeChanged", function()
+        LayoutPanes()
+        if panes and frame.activeTab == TAB_NOTE then
+            local pane = panes[TAB_NOTE]
+            pane.whoCard:SetHeight(math.max(76, 41 + math.ceil(pane.sub:GetStringHeight())))
+            RefreshTagStrip(pane)
+        elseif panes and frame.activeTab == TAB_GUILD then RefreshGuildPane(panes[TAB_GUILD]) end
+        if panes and frame.activeTab == TAB_SERVICES then PN.Services.Refresh(panes[TAB_SERVICES]) end
+        if panes and frame.activeTab == TAB_NEEDS then PN.NeedsPane.Refresh(panes[TAB_NEEDS]) end
+    end)
 
     -- Title and close button come from the template; no hand-made ones here.
 
@@ -913,7 +944,7 @@ local function Build()
     notePane.addTag:SetScript("OnClick", function()
         local text = notePane.tagBox:GetText()
         if not text or text:match("^%s*$") then return end
-        Window.ApplyTag(text)
+        if not Window.ApplyTag(text) then return end
         notePane.tagBox:SetText("")
         notePane.tagBox:Hide()
         notePane.addTag:Hide()
@@ -938,9 +969,13 @@ local function Build()
     end)
     notePane.subBox:SetScript("OnEnterPressed", function() notePane.addSub:Click() end)
 
-    frame:SetScript("OnHide", function() SaveGeometry() end)
+    frame:SetScript("OnHide", function()
+        notePane.loadedKey = nil
+        SaveGeometry()
+    end)
 
     LayoutPanes()
+    frame.gateTabs = tabs
     Window.frame = frame
     return frame
 end
@@ -1056,7 +1091,12 @@ function Window.OpenForPlayer(name, realm, hostile, focus)
     ShowPane(TAB_NOTE)
 
     if focus == "customTag" and panes[TAB_NOTE] then
-        panes[TAB_NOTE].tagBox:SetFocus()
+        local pane = panes[TAB_NOTE]
+        pane.tagBox:Show()
+        pane.addTag:Show()
+        pane.tagPick.pnValue = PN.CUSTOM_TAG
+        Skin.DropText(pane.tagPick, "Custom Tag...")
+        pane.tagBox:SetFocus()
     end
 end
 
@@ -1090,6 +1130,7 @@ function Window.OpenNeeds()
     -- Nothing else ever records our own class, race or guild.
     RecordMyself()
     current.name, current.realm, current.hostile = myName, myRealm, false
+    if tabs and tabs[TAB_SERVICES] then tabs[TAB_SERVICES]:Show() end
     if tabs and tabs[TAB_NEEDS] then tabs[TAB_NEEDS]:Show() end
     frame:Show()
     ShowPane(panes[TAB_NEEDS] and TAB_NEEDS or TAB_NOTE)

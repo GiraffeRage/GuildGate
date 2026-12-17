@@ -221,8 +221,9 @@ function Tags.IsOfficer()
     -- The 3.3.5 way: the officer-note privilege. On this client it is
     -- what the default UI itself uses to decide whether to show the
     -- officer-note tab, so holding it is what being an officer means.
-    if CanEditOfficerNote then
-        local ok, canEdit = pcall(CanEditOfficerNote)
+    local editNote = (info and info.CanEditOfficerNote) or CanEditOfficerNote
+    if editNote then
+        local ok, canEdit = pcall(editNote)
         if ok and canEdit == true then return true end
     end
 

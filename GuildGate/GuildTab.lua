@@ -77,15 +77,13 @@ end
 -- The page
 -- ---------------------------------------------------------------------------
 
-local ROWS = 9            -- the tab strip above the card took a row's height
-
 -- "Players we know" keeps its header (title and the two filter checkboxes)
 -- clear of the list, and the list itself scrolls. NOTE_ROWS is a pool of
 -- reusable row frames, not a cap on how many players can be listed: Fill
 -- grows the pool on demand, so a long list scrolls rather than truncating.
 local NOTE_HEAD_H = 52
 local NOTE_ROWS = 14
-local ROW_H = 28
+local ROW_H = 48
 
 -- The "Players we know" cards stand taller than a list line: a name, a
 -- details line and a strip of tag icons. Separate from ROW_H, which the
@@ -101,7 +99,7 @@ local NOTE_CARD_FOOT = 11
 
 --- Every service anyone has listed, mine and the guild's, newest first.
 -- Declared here because Fill() below is written before them.
-local AllNoted, BuildNoteRow
+local AllNoted, BuildNoteRow, BuildRow
 
 --- Everything the guild needs, shaped like AllServices so the same rows can
 --- draw either list. Needs sweeps itself on read, so nothing stale appears.
@@ -112,7 +110,7 @@ local function AllNeeds()
         out[#out + 1] = {
             author = entry.author,
             title = entry.title,
-            price = entry.expiry,          -- the right-hand column: "3d left"
+            kind = entry.kind, expiry = entry.expiry,
             details = entry.details,
             icon = entry.icon,
             ts = entry.ts,
@@ -123,13 +121,14 @@ end
 
 local function AllServices()
     local out = {}
+    if PN.Services and PN.Services.SweepAll then PN.Services.SweepAll() end
     local store = PN.Services and PN.Services.Store and PN.Services.Store()
     if type(store) ~= "table" then return out end
 
     local me = PN.MyFullName()
     for _, entry in ipairs(store.services or {}) do
         out[#out + 1] = {
-            author = me, title = entry.title, price = entry.price,
+            author = me, title = entry.title, price = entry.price, acquire = entry.acquire,
             details = entry.details, icon = entry.icon, ts = entry.ts,
         }
     end
@@ -138,7 +137,7 @@ local function AllServices()
         local selfEcho = PN.Services.IsSelfAuthor and PN.Services.IsSelfAuthor(author)
         for _, entry in ipairs(not selfEcho and list or {}) do
             out[#out + 1] = {
-                author = author, title = entry.title, price = entry.price,
+                author = author, title = entry.title, price = entry.price, acquire = entry.acquire,
                 details = entry.details, icon = entry.icon, ts = entry.ts,
             }
         end
@@ -153,7 +152,7 @@ end
 
 local function Matches(entry, needle)
     if needle == "" then return true end
-    local fields = { entry.title, entry.author, entry.price, entry.details }
+    local fields = { entry.title, entry.author or "", entry.price or "", entry.details or "", entry.kind or "", entry.acquire or "" }
     for _, field in ipairs(fields) do
         if type(field) == "string" and field:lower():find(needle, 1, true) then
             return true
@@ -173,76 +172,67 @@ local function Fill()
         if Matches(entry, needle) then shown[#shown + 1] = entry end
     end
 
-    -- An open row is taller, so fewer fit. Rows that would fall past the
-    -- bottom of the list are hidden rather than drawn over the card edge.
-    local listH = (view.rows[1] and view.rows[1]:GetParent():GetHeight()) or 0
-    local rowY, stop = 0, false
+    local list = view.list
+    if not list then return end
+    view.listEmpty:SetShown(#shown == 0)
+    if #shown == 0 then
+        local message = view.pane == "needed" and "No requests yet. Right-click your portrait, choose My Services and Needs, then open Needs."
+            or "No services yet. Right-click your portrait, choose My Services and Needs, then open Services."
+        view.listEmpty:SetText(needle ~= "" and "No matches. Try another search." or message)
+    end
+    for i = #view.rows + 1, #shown do view.rows[i] = BuildRow(list, i) end
+    local y = 0
     for i, row in ipairs(view.rows) do
         local entry = shown[i]
-        if entry and not stop then
+        row.entry = entry
+        if not entry then
+            row:Hide()
+        else
+            PN.Skin.PlaceRow(row, y)
+            row.key = (entry.author or "?") .. "/" .. (entry.title or "") .. "/" .. tostring(entry.ts)
+            local open = view.openRow == row.key
             row.icon:SetTexture(entry.icon or "Interface\\Icons\\INV_Misc_Note_01")
             row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             row.title:SetText(entry.title or "")
-            local bits = {}
-            if entry.price and entry.price ~= "" then
-                bits[#bits + 1] = "|cffffd100" .. entry.price .. "|r"
-            end
-            if entry.details and entry.details ~= "" then
-                bits[#bits + 1] = entry.details
-            end
-            row.detail:SetText(table.concat(bits, "   -   "))
             row.who:SetText(entry.author or "")
-            row.entry = entry
-
-            local key = (entry.author or "?") .. "/" .. (entry.title or "")
-            local open = (view.openRow == key)
-            local height = ROW_H
-
-            if open then
-                local extra = {}
-                if view.pane == "needed" then
-                    if entry.kind and entry.kind ~= "" then
-                        extra[#extra + 1] = "|cff9d9d9dKind:|r " .. entry.kind
-                    end
-                    if entry.expiry and entry.expiry ~= "" then
-                        extra[#extra + 1] = "|cff9d9d9dExpires:|r " .. entry.expiry
-                    end
-                else
-                    extra[#extra + 1] = "|cff9d9d9dHow to acquire:|r "
-                        .. (entry.acquire or "ask them")
+            row.arrow:SetText(open and "-" or "+")
+            local whoW = math.min(145, math.max(40, (row.who.GetUnboundedStringWidth and row.who:GetUnboundedStringWidth() or 120) + 2))
+            row.who:SetWidth(whoW)
+            row.who:SetWordWrap(open)
+            local titleH = PN.Skin.RowText(row.title, row, 44, 8, whoW + 34, open)
+            local top = 12 + math.max(14, titleH, row.who:GetStringHeight() or 0)
+            local bits = {}
+            if view.pane == "needed" then
+                local category = entry.kind or "Other"
+                for _, kind in ipairs(PN.Needs.ICONS) do
+                    if kind.key == category then category = kind.name break end
                 end
-                if entry.details and entry.details ~= "" then
-                    extra[#extra + 1] = "|cff9d9d9dNotes:|r " .. entry.details
-                end
-                extra[#extra + 1] = "|cff9d9d9dListed by:|r " .. (entry.author or "?")
-
-                row.more:SetText(table.concat(extra, "\n"))
-                row.more:Show()
-                row.arrow:SetText("-")
-                height = ROW_H + (row.more:GetStringHeight() or 14) + 10
+                bits[1] = "|cffffd100" .. category .. "|r"
+                if entry.expiry then bits[#bits + 1] = entry.expiry end
             else
-                row.more:SetText("")
-                row.more:Hide()
-                row.arrow:SetText("+")
+                bits[1] = "|cffffd100" .. (entry.price or "Free") .. "|r"
+                if open then bits[#bits + 1] = entry.acquire or "Ask the crafter" end
             end
-
-            if listH > 0 and rowY + height > listH then
-                row.entry = nil
-                row:Hide()
-                stop = true
-            else
-                row:SetHeight(height)
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", 0, -rowY)
-                row:SetPoint("TOPRIGHT", row:GetParent(), "TOPRIGHT", 0, -rowY)
-                rowY = rowY + height
-                row:Show()
+            local notes = entry.details or ""
+            if not open and notes ~= "" then bits[#bits + 1] = notes end
+            row.detail:SetText(table.concat(bits, "   -   "))
+            local detailH = PN.Skin.RowText(row.detail, row, 44, top, 24, open)
+            local bottom = top + math.max(12, detailH)
+            row.more:SetShown(open and notes ~= "")
+            if row.more:IsShown() then
+                row.more:SetText(notes)
+                bottom = bottom + 7
+                bottom = bottom + PN.Skin.RowText(row.more, row, 44, bottom, 18, true)
             end
-        else
-            row.entry = nil
-            row:Hide()
+            -- Use the measured value for the next anchor as well. A hidden
+            -- frame can report its previous height until the next layout pass.
+            local measuredHeight = math.max(ROW_H, bottom + 10)
+            row:SetHeight(measuredHeight)
+            row.bg:SetColorTexture(0, 0, 0, open and 0.81 or (i % 2 == 0 and 0.74 or 0.70))
+            y = y + measuredHeight + 6
         end
     end
+    list:Finish(y - 4)
 
     -- The noted players, narrowed by their OWN filter box.
     --
@@ -333,7 +323,7 @@ local function Fill()
         -- has nothing to scroll through.
         -- NOTE_ROW_H, the same constant BuildNoteRow positions these
         -- rows by: a second pitch would drift out of step with them.
-        view.noteList:SetHeight(math.max(#notedShown * NOTE_ROW_H, 1))
+        view.noteList:Finish(#notedShown * NOTE_ROW_H)
 
         -- Something to read when there is nobody to list. Events, Needs
         -- and Services each say why they are empty; this card alone drew
@@ -362,9 +352,7 @@ local function Fill()
                    .. "Clear the filter, or untick the boxes above, to see "
                    .. "everyone you know."
             else
-                why = "Nobody yet. Right-click a player's portrait, or use "
-                   .. "/gate note <name>, to write what you want to remember "
-                   .. "about them."
+                why = "Nobody yet. Right-click another player's portrait and choose Player Note to write a note or Tags to add a tag."
             end
             view.noteEmpty:SetText(why)
             view.noteEmpty:Show()
@@ -464,7 +452,7 @@ local function Fill()
 end
 GuildTab.Fill = Fill
 
-local function BuildRow(parent, index)
+function BuildRow(parent, index)
     local row = CreateFrame("Button", nil, parent)
     row:SetSize(1, ROW_H)
     -- Positioned in Fill, not here: an expanded row is taller than ROW_H, so
@@ -478,15 +466,15 @@ local function BuildRow(parent, index)
     row.bg:SetColorTexture(0, 0, 0, index % 2 == 0 and 0.72 or 0.62)
 
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(24, 24)
-    row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 7, -6)
+    row.icon:SetSize(28, 28)
+    row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -10)
 
     row.title = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -1)
     row.title:SetJustifyH("LEFT")
 
     row.who = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.who:SetPoint("TOPRIGHT", row, "TOPRIGHT", -16, -4)
+    row.who:SetPoint("TOPRIGHT", row, "TOPRIGHT", -24, -8)
     row.who:SetJustifyH("RIGHT")
     row.who:SetTextColor(0.6, 0.8, 1)
 
@@ -507,7 +495,7 @@ local function BuildRow(parent, index)
     row.more:Hide()
 
     row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.arrow:SetPoint("TOPRIGHT", row, "TOPRIGHT", -5, -4)
+    row.arrow:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -8)
     row.arrow:SetTextColor(unpack(PN.Skin.MUTED))
     row.arrow:SetText("+")
 
@@ -516,8 +504,8 @@ local function BuildRow(parent, index)
     -- a label; going to someone's page is what the Players column is for.
     row:SetScript("OnClick", function(self)
         if not self.entry then return end
-        local key = (self.entry.author or "?") .. "/" .. (self.entry.title or "")
-        view.openRow = (view.openRow ~= key) and key or nil
+        view.openRow = (view.openRow ~= self.key) and self.key or nil
+        view.list.focusRow = self
         Fill()
     end)
     return row
@@ -661,6 +649,8 @@ function BuildNoteRow(parent, index)
     -- The card already insets by 2, so this is 6 inside the face.
     row.who = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.who:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -6)
+    row.who:SetPoint("TOPRIGHT", row, "TOPRIGHT", -9, -6)
+    row.who:SetWordWrap(false)
     row.who:SetJustifyH("LEFT")
 
     row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -857,6 +847,9 @@ local function Build()
         PN.GuildTitle.ApplyFont(heading)
     end
     heading:SetTextColor(unpack(PN.Skin.HEADING))
+    heading:SetWidth(PAGE_W - 236)
+    heading:SetWordWrap(false)
+    heading:SetJustifyH("LEFT")
     view.heading = heading
     heading:SetText(PN.GuildTitle and PN.GuildTitle.Text()
         or "What the guild offers and needs")
@@ -994,6 +987,9 @@ local function Build()
 
     local summary = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     summary:SetPoint("LEFT", box, "RIGHT", 14, 0)
+    summary:SetWidth(266)
+    summary:SetWordWrap(false)
+    summary:SetJustifyH("LEFT")
     summary:SetTextColor(0.6, 0.6, 0.65)
     view.summary = summary
 
@@ -1008,34 +1004,22 @@ local function Build()
     -- the row tooltip still shows every tag in full.
     local SPLIT = 0.64
 
-    -- Two real tabs, sitting ON the card's top edge rather than inside it:
-    -- a tab that lives within the panel it switches reads as a heading, not
-    -- as something to press. These overlap the card's border by a pixel so
-    -- the selected one joins the card below it, the way the game's own tabs
-    -- meet their frames.
+    -- Keep all three tabs aligned to the panel below them.
     local TAB_W, TAB_H = 110, 26
 
     local function MakePaneTab(label, index)
         local b = CreateFrame("Button", nil, view)
         b:SetSize(TAB_W, TAB_H)
 
-        -- The game's own dropdown art, which this client has and other addons
-        -- here already use. Real artwork reads as a control; flat rectangles
-        -- read as a label, which is how the first version came out.
+        -- Draw the same strip on every build, including clients with dropdown atlases.
         b.bg = b:CreateTexture(nil, "BACKGROUND")
-        b.bg:SetPoint("TOPLEFT", b, "TOPLEFT", -3, 3)
-        b.bg:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 3, -3)
-        b.hasAtlas = PN.Skin.TryAtlas(b.bg, "common-dropdown-b-button", false)
-        if not b.hasAtlas then
-            -- No atlas on this build: fall back to drawn edges, but keep the
-            -- shading so the tab still has a top-lit, raised look.
-            b.bg:SetColorTexture(0.16, 0.13, 0.10, 0.95)
-            b.sheen = b:CreateTexture(nil, "BORDER")
-            b.sheen:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
-            b.sheen:SetPoint("TOPRIGHT", b, "TOPRIGHT", -1, -1)
-            b.sheen:SetHeight(1)
-            b.sheen:SetColorTexture(1, 1, 1, 0.10)
-        end
+        b.bg:SetPoint("TOPLEFT", b, "TOPLEFT", -1, 3)
+        b.bg:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 1, -3)
+        b.sheen = b:CreateTexture(nil, "BORDER")
+        b.sheen:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
+        b.sheen:SetPoint("TOPRIGHT", b, "TOPRIGHT", -1, -1)
+        b.sheen:SetHeight(1)
+        b.sheen:SetColorTexture(1, 1, 1, 0.10)
 
         -- A thin gold underline on the chosen tab: the clearest signal of
         -- which one is live, and it ties the tab to the card beneath it.
@@ -1052,24 +1036,22 @@ local function Build()
 
         -- Hover and press states, so the tab answers the mouse.
         b:SetScript("OnEnter", function(self)
-            if self.hasAtlas and view.pane ~= self.index then
-                PN.Skin.TryAtlas(self.bg, "common-dropdown-b-button-hover", false)
-            end
             if view.pane ~= self.index then
+                self.bg:SetColorTexture(0.16, 0.13, 0.10, 0.95)
                 self.text:SetTextColor(unpack(PN.Skin.BODY))
             end
         end)
         b:SetScript("OnLeave", function(self)
-            if view.PaintTabs then view.PaintTabs() end
+            self.text:SetPoint("CENTER", self, "CENTER", 0, 0)
+            view.PaintTabs()
         end)
         b:SetScript("OnMouseDown", function(self)
-            if self.hasAtlas then
-                PN.Skin.TryAtlas(self.bg, "common-dropdown-b-button-pressed", false)
-            end
+            self.bg:SetColorTexture(0.24, 0.18, 0.12, 1)
             self.text:SetPoint("CENTER", self, "CENTER", 0, -1)
         end)
         b:SetScript("OnMouseUp", function(self)
             self.text:SetPoint("CENTER", self, "CENTER", 0, 0)
+            view.PaintTabs()
         end)
 
         b.index = index
@@ -1112,22 +1094,16 @@ local function Build()
     end
 
     view.pane = "offered"
+    view.paneTabs = {offered = offeredTab, needed = neededTab, events = eventsTab}
 
     local function PaintTabs()
         for _, b in ipairs({ eventsTab, offeredTab, neededTab }) do
             local on = (view.pane == b.index)
             b.active:SetShown(on)
-            if b.hasAtlas then
-                PN.Skin.TryAtlas(b.bg,
-                    on and "common-dropdown-b-button-pressed" or "common-dropdown-b-button",
-                    false)
-                b.bg:SetAlpha(on and 1 or 0.75)
+            if on then
+                b.bg:SetColorTexture(0.20, 0.16, 0.12, 0.98)
             else
-                if on then
-                    b.bg:SetColorTexture(0.20, 0.16, 0.12, 0.98)
-                else
-                    b.bg:SetColorTexture(0.10, 0.08, 0.06, 0.85)
-                end
+                b.bg:SetColorTexture(0.10, 0.08, 0.06, 0.85)
             end
             b.text:SetTextColor(unpack(on and PN.Skin.GOLD or PN.Skin.MUTED))
         end
@@ -1139,7 +1115,16 @@ local function Build()
     --- its own buttons, which the shared row shape cannot show. Switching
     --- tabs swaps which card is up.
     local function ShowPane(which)
+        if view.pane ~= which then
+            view.openRow = nil
+            view.scroll:SetVerticalScroll(0)
+            view.box:SetText("")
+        end
         view.pane = which
+        if view.box.hint then
+            view.box.hint:SetText(which == "needed" and "filter by need, player or details"
+                or "filter by service, crafter or price")
+        end
         PaintTabs()
         local events = (which == "events")
         if view.eventsCard then view.eventsCard:SetShown(events) end
@@ -1163,14 +1148,13 @@ local function Build()
     neededTab:SetScript("OnClick", function() ShowPane("needed") end)
     PaintTabs()
 
-    local list = CreateFrame("Frame", nil, card)
-    list:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -28)
-    list:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
-
+    view.list, view.scroll = PN.Skin.ScrollList(card, 10, 10)
+    view.listEmpty = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    view.listEmpty:SetPoint("CENTER", view.scroll, "CENTER", 0, 0)
+    view.listEmpty:SetWidth(360)
+    view.listEmpty:SetWordWrap(true)
+    view.listEmpty:SetTextColor(unpack(PN.Skin.INK))
     view.rows = {}
-    for i = 1, ROWS do
-        view.rows[i] = BuildRow(list, i)
-    end
 
     -- The players column gets its own filter, sitting where the tab strip
     -- sits on the left so both columns start on the same line. One shared
@@ -1259,21 +1243,8 @@ local function Build()
 
     -- The list scrolls: there are only so many rows, and before this the
     -- surplus was simply dropped off the bottom with nothing to reach it.
-    local noteScroll = CreateFrame("ScrollFrame", nil, noteCard,
-        "UIPanelScrollFrameTemplate")
-    noteScroll:SetPoint("TOPLEFT", noteCard, "TOPLEFT", 10, -(NOTE_HEAD_H + 6))
-    noteScroll:SetPoint("BOTTOMRIGHT", noteCard, "BOTTOMRIGHT", -26, 10)
-
-    local noteList = CreateFrame("Frame", nil, noteScroll)
-    noteList:SetSize(1, 1)
-    noteScroll:SetScrollChild(noteList)
-    view.noteScroll = noteScroll
-    view.noteList = noteList
-
-    -- Width follows the scroll frame, or the rows have none to inherit.
-    noteScroll:SetScript("OnSizeChanged", function(self, w)
-        if w and w > 0 then noteList:SetWidth(w) end
-    end)
+    local noteList, noteScroll = PN.Skin.ScrollList(noteCard, NOTE_HEAD_H + 6, 10, 10, 26)
+    view.noteScroll, view.noteList = noteScroll, noteList
 
     view.noteRows = {}
     for i = 1, NOTE_ROWS do
@@ -1281,7 +1252,11 @@ local function Build()
     end
 
     -- Close the page the way the game's own views are left: click a game tab.
-    view:SetScript("OnShow", Fill)
+    view:SetScript("OnShow", function()
+        Fill()
+        GuildTab.RefreshBadge()
+        GuildTab.RefreshEvents()
+    end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1304,54 +1279,7 @@ local function HookTheirs()
     end)
 end
 
-local function Update()
-    if not tab then return end
-
-    local mode = Mode()
-    if mode ~= seenMode then
-        seenMode, chosen = mode, false      -- the game switched view: its view wins
-    end
-
-    -- Ours sits under the lowest of the game's tabs that shows. This client
-    -- does not always expose those tabs by the names the retail UI uses (the
-    -- diagnostic reported none showing on an open window), so when there is
-    -- nothing to hang under, hang off the window's own top-right instead.
-    local last
-    Theirs(function(t) if t:IsShown() then last = t end end)
-
-    local show = Settings().guildWindowTab ~= false
-        and host ~= nil and host:IsShown()
-        and IsInGuild and IsInGuild()
-        and true or false
-
-    if show then
-        -- Hang below the lowest tab already on this edge, whoever owns it.
-        -- Anchoring under the lowest GAME tab put ours on top of another
-        -- addon's tab that had taken that spot, where it drew behind.
-        local lowest, lowestBottom = last, nil
-        if last then lowestBottom = last:GetBottom() end
-        for _, child in ipairs({ host:GetChildren() }) do
-            if child ~= tab and child.IsShown and child:IsShown()
-                and child.GetBottom and child.GetWidth then
-                local w, h = child:GetWidth() or 0, child:GetHeight() or 0
-                -- A side tab is small and square-ish; the page panels are not.
-                if w > 20 and w < 50 and h > 20 and h < 50 then
-                    local bottom = child:GetBottom()
-                    if bottom and (not lowestBottom or bottom < lowestBottom) then
-                        lowest, lowestBottom = child, bottom
-                    end
-                end
-            end
-        end
-
-        tab:ClearAllPoints()
-        if lowest then
-            tab:SetPoint("TOPLEFT", lowest, "BOTTOMLEFT", 0, -20)
-        else
-            -- Below where the game's own tabs would run, on the window's edge.
-            tab:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, -260)
-        end
-    end
+local dimmed = {}
 --- The game's own scroll bars made see-through while our page covers them.
 --- They belong to the roster and chat views underneath and are drawn above
 --- anything of ours, so without this one hangs down the middle of our page.
@@ -1359,8 +1287,6 @@ local function Update()
 --- Alpha only: nothing of the game's is hidden, moved, re-parented or called,
 --- and every bar is put back exactly as it was when our page goes away. That
 --- matters because a view the game did not choose cannot refresh itself.
-local dimmed = {}
-
 local function DimTheirScrollBars(on)
     if on then
         -- Anything of the game's drawn OVER our page is hidden while the page
@@ -1414,6 +1340,54 @@ local function DimTheirScrollBars(on)
     end
 end
 
+local function Update()
+    if not tab then return end
+
+    local mode = Mode()
+    if mode ~= seenMode then
+        seenMode, chosen = mode, false      -- the game switched view: its view wins
+    end
+
+    -- Ours sits under the lowest of the game's tabs that shows. This client
+    -- does not always expose those tabs by the names the retail UI uses (the
+    -- diagnostic reported none showing on an open window), so when there is
+    -- nothing to hang under, hang off the window's own top-right instead.
+    local last
+    Theirs(function(t) if t:IsShown() then last = t end end)
+
+    local show = Settings().guildWindowTab ~= false
+        and host ~= nil and host:IsShown()
+        and IsInGuild and IsInGuild()
+        and true or false
+
+    if show then
+        -- Hang below the lowest tab already on this edge, whoever owns it.
+        -- Anchoring under the lowest GAME tab put ours on top of another
+        -- addon's tab that had taken that spot, where it drew behind.
+        local lowest, lowestBottom = last, nil
+        if last then lowestBottom = last:GetBottom() end
+        for _, child in ipairs({ host:GetChildren() }) do
+            if child ~= tab and child.IsShown and child:IsShown()
+                and child.GetBottom and child.GetWidth then
+                local w, h = child:GetWidth() or 0, child:GetHeight() or 0
+                -- A side tab is small and square-ish; the page panels are not.
+                if w > 20 and w < 50 and h > 20 and h < 50 then
+                    local bottom = child:GetBottom()
+                    if bottom and (not lowestBottom or bottom < lowestBottom) then
+                        lowest, lowestBottom = child, bottom
+                    end
+                end
+            end
+        end
+
+        tab:ClearAllPoints()
+        if lowest then
+            tab:SetPoint("TOPLEFT", lowest, "BOTTOMLEFT", 0, -20)
+        else
+            -- Below where the game's own tabs would run, on the window's edge.
+            tab:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, -260)
+        end
+    end
     tab:SetShown(show)
 
     local open = show and chosen
@@ -1539,6 +1513,7 @@ end
 
 --- After the setting changed: the tab there or gone, at once.
 function GuildTab.Refresh()
+    if view and view:IsShown() then Fill() end
     Attach()
     if not tab then return end
     if Settings().guildWindowTab == false and chosen then
@@ -1565,7 +1540,7 @@ function GuildTab.Report()
         tostring(IsInGuild and IsInGuild() or false)))
     if not f:IsShown() then
         PN.Print("   |cffffd100the window is shut, so the readings above are not the whole story.|r")
-        PN.Print("   |cffffd100open the guild window and run /gate guildtab again.|r")
+        PN.Print("   |cffffd100Open the guild window and repeat this check.|r")
         return
     end
     local shown = {}
@@ -1602,6 +1577,19 @@ end
 
 --- The page frame, once built. Tests only.
 function GuildTab.View() return view end
+
+function GuildTab.OpenForTour()
+    if not (IsInGuild and IsInGuild() and Settings().guildWindowTab ~= false) then return end
+    if not (_G.CommunitiesFrame and _G.CommunitiesFrame:IsShown()) then
+        if ToggleGuildFrame then ToggleGuildFrame()
+        elseif ToggleCommunitiesFrame then ToggleCommunitiesFrame() end
+    end
+    Attach()
+    if tab and host:IsShown() then
+        if not chosen then Choose() end
+        return view
+    end
+end
 
 function GuildTab.Start()
     -- The guild window loads on demand. It may already be loaded (then

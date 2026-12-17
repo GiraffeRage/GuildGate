@@ -8,8 +8,8 @@ local ADDON_NAME, PN = ...
 PN.CalendarPane = PN.CalendarPane or {}
 local Pane = PN.CalendarPane
 
-local win
-local DAY_W, DAY_H = 40, 34
+local win, BuildRow
+local DAY_W, DAY_H = 40, 45
 local WEEKDAYS = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" }
 
 local shownYear, shownMonth, chosenDay
@@ -33,6 +33,8 @@ local function DaysIn(y, m)
     end
     return lengths[m] or 30
 end
+
+Pane.DaysIn = DaysIn
 
 --- Which weekday the 1st falls on, 1 = Sunday, to offset the grid.
 local function FirstWeekday(y, m)
@@ -123,27 +125,20 @@ end
 local function RefreshDay()
     if not win then return end
 
-    -- An event we published can be deleted in the game's own calendar.
-    -- Catch up with that before listing the day, so a deletion there is
-    -- reflected here instead of leaving a record nothing backs any more.
-    -- Guarded: a calendar API that misbehaves must not stop the list.
     if chosenDay and PN.GameCalendar then
-        if PN.GameCalendar.RemoveDeleted then
-            pcall(PN.GameCalendar.RemoveDeleted, chosenDay)
-        end
-        if PN.GameCalendar.ReconcileDay then
-            pcall(PN.GameCalendar.ReconcileDay, chosenDay)
-        end
+        pcall(PN.GameCalendar.ReconcileDay, chosenDay)
     end
-
     local events = chosenDay and PN.Calendar.ForDay(chosenDay) or {}
     win.dayLabel:SetText(chosenDay and ("Proposals for " .. chosenDay) or "Pick a day")
 
+    for i = #win.rows + 1, #events do win.rows[i] = BuildRow(i) end
+    win.empty:SetShown(#events == 0)
     local officer = PN.Calendar.CanRespond()
     local y = 0
     for i, row in ipairs(win.rows) do
         local entry = events[i]
         if entry then
+            PN.Skin.PlaceRow(row, y)
             row.entry = entry
             row.icon:SetTexture(entry.icon or PN.Calendar.ICONS[1].path)
             row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -156,10 +151,21 @@ local function RefreshDay()
             else
                 bits[#bits + 1] = "|cff9d9d9dawaiting an answer|r"
             end
+            if officer and entry.source ~= "game" and entry.response == "approved" then
+                local stored = PN.Calendar.FindStored(entry.id)
+                bits[#bits+1] = stored and stored.guildEventConfirmed and "|cff40dd40WoW confirmed|r"
+                    or PN.GameCalendar.Pending(entry) and "WoW pending" or "|cffffcc55WoW unconfirmed|r"
+            end
             row.detail:SetText(table.concat(bits, "   -   "))
 
+            row.clock:Hide()
+            row.clockLabel:Hide()
+            row.publish:Hide()
             local open = (win.openId == entry.id)
-            local h = 34
+            local titleH = PN.Skin.RowText(row.title, row, 36, 6, 22, open)
+            local detailTop = 9 + math.max(14, titleH)
+            local h = detailTop + math.max(12, PN.Skin.RowText(row.detail, row, 36, detailTop, 12, open)) + 6
+            if open and win.reveal then win.dayList.focusRow = row end
             if open then
                 local extra = {}
                 if entry.body and entry.body ~= "" then
@@ -168,9 +174,12 @@ local function RefreshDay()
                 if entry.respondedBy and label then
                     extra[#extra + 1] = "|cff9d9d9dAnswered by|r " .. entry.respondedBy
                 end
+                if officer and entry.source ~= "game" then
+                    extra[#extra+1] = "|cffffd100" .. PN.GameCalendar.Status(entry) .. "|r"
+                end
                 row.more:SetText(table.concat(extra, "\n"))
                 row.more:SetShown(#extra > 0)
-                h = h + (#extra > 0 and (row.more:GetStringHeight() or 12) + 6 or 0)
+                if #extra > 0 then h = h + PN.Skin.RowText(row.more, row, 8, h, 10, true) end
 
                 -- A game-calendar event is somebody else's record: it can
                 -- be read here but not answered, edited or withdrawn.
@@ -199,9 +208,29 @@ local function RefreshDay()
                 h = h + GAP
 
                 if officer and ours then
+                    local approved = entry.response == "approved"
+                    local locked = PN.GameCalendar.AlreadyPushed(entry)
+                    row.clockLabel:ClearAllPoints()
+                    row.clockLabel:SetPoint("TOPLEFT",row,"TOPLEFT",8,-h-4)
+                    row.clockLabel:Show()
+                    if row.clockID ~= entry.id or locked or row.lastTime ~= PN.GameCalendar.TimeText(entry) then
+                        row.clockID = entry.id
+                        row.lastTime = PN.GameCalendar.TimeText(entry)
+                        row.clock:SetText(row.lastTime)
+                    end
+                    row.clock:SetEnabled(not locked)
+                    row.clock:Show()
+                    if approved then
+                        row.publish:SetText(PN.GameCalendar.Pending(entry) and "Waiting for WoW"
+                            or locked and "WoW confirmed" or "Publish Guild Event")
+                        row.publish:SetEnabled(not locked)
+                        row.publish:Show()
+                    end
+                    h = h + 24 + GAP
+                    row.approve:SetEnabled(not approved)
                     row.approve:Show(); row.deny:Show()
                     row.approve:ClearAllPoints()
-                    row.approve:SetPoint("TOPLEFT", row, "TOPLEFT", 34, -h)
+                    row.approve:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -h)
                     row.deny:ClearAllPoints()
                     row.deny:SetPoint("LEFT", row.approve, "RIGHT", 4, 0)
                     h = h + HeightOf(row.approve, 20) + GAP
@@ -209,16 +238,17 @@ local function RefreshDay()
                     row.verdict:Show()
                     row.save:Show()
                     row.verdict:ClearAllPoints()
-                    row.verdict:SetPoint("TOPLEFT", row, "TOPLEFT", 34, -h)
+                    row.verdict:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -h)
                     -- Centred on the dropdown rather than sharing its top
                     -- edge: the two are different heights, so aligning tops
                     -- left the shorter one riding high beside the taller.
                     row.save:ClearAllPoints()
                     row.save:SetPoint("LEFT", row.verdict, "RIGHT", 6, 0)
-                    row.pick = entry.response or ""
-                    if row.verdict.SetText then
-                        row.verdict:SetText(PN.Calendar.ResponseLabel(row.pick) or "Choose a response")
+                    if row.pickID ~= entry.id or row.savedPick ~= entry.response then
+                        row.pick = entry.response or ""
+                        row.pickID, row.savedPick = entry.id, entry.response
                     end
+                    PN.Skin.DropText(row.verdict, PN.Calendar.ResponseLabel(row.pick) or "Choose a response")
                     h = h + math.max(HeightOf(row.verdict, 24),
                                      HeightOf(row.save, 22)) + GAP
                 else
@@ -230,14 +260,13 @@ local function RefreshDay()
                     row.remove:Show()
                     row.edit:Show()
                     row.edit:ClearAllPoints()
-                    row.edit:SetPoint("TOPLEFT", row, "TOPLEFT", 34, -h)
+                    row.edit:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -h)
                     -- Withdraw was anchored to the ROW's bottom-right while
                     -- Edit hangs off the running height, so the two only
                     -- lined up when the arithmetic above happened to agree.
                     -- Anchor it to Edit instead and they always share a line.
                     row.remove:ClearAllPoints()
-                    row.remove:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-                    row.remove:SetPoint("TOP", row.edit, "TOP", 0, 0)
+                    row.remove:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -h)
                     h = h + HeightOf(row.edit, 20) + GAP
                 else
                     row.remove:Hide()
@@ -247,6 +276,7 @@ local function RefreshDay()
                 -- The last GAP added above is the row's bottom padding.
                 row.arrow:SetText("-")
             else
+                row.pickID = nil
                 row.more:Hide(); row.verdict:Hide()
                 row.save:Hide(); row.remove:Hide()
                 row.approve:Hide(); row.deny:Hide(); row.edit:Hide()
@@ -254,9 +284,6 @@ local function RefreshDay()
             end
 
             row:SetHeight(h)
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", win.dayList, "TOPLEFT", 0, -y)
-            row:SetPoint("TOPRIGHT", win.dayList, "TOPRIGHT", 0, -y)
             y = y + h + 3
             row:Show()
         else
@@ -264,6 +291,9 @@ local function RefreshDay()
             row:Hide()
         end
     end
+
+    win.dayList:Finish(y)
+    win.reveal = nil
 
     -- Add-an-event controls, only for ranks allowed to propose.
     local canAdd = PN.Calendar.CanPropose() and chosenDay ~= nil
@@ -297,6 +327,15 @@ local function RefreshDay()
     end
 end
 
+function Pane.SelectDate(key,id)
+    chosenDay = key
+    shownYear, shownMonth = PN.Calendar.SplitKey(key)
+    if not win then return end
+    win.openId, win.reveal = id, id ~= nil
+    win.dayScroll:SetVerticalScroll(0)
+    Pane.Refresh()
+end
+
 function Pane.Refresh()
     if not win then return end
     RefreshGrid()
@@ -307,7 +346,38 @@ end
 -- Building the window
 -- ---------------------------------------------------------------------------
 
-local function BuildRow(index)
+local function Review(row, verdict)
+    if not row.entry then return end
+    if not verdict or verdict == "" then
+        PN.Print("Choose a response before saving.")
+        return
+    end
+    local id = row.entry.id
+    if verdict == "approved" then
+        if row.entry.response == "approved" then
+            PN.Print("Already approved. Use Publish Guild Event to retry.")
+            return
+        end
+        if not PN.GameCalendar.SetTime(row.entry,row.clock:GetText()) then
+            PN.Print("Enter server time as HH:MM, for example 19:30.")
+            return
+        end
+        row.clock:ClearFocus()
+    end
+    local ok, why = PN.Calendar.Respond(id, verdict)
+    if not ok then PN.Print(why or "Could not save that response.") return end
+    PN.Calendar.BroadcastOne(id)
+    row.pickID = nil
+    if verdict == "approved" and PN.GameCalendar then
+        local published, err = pcall(PN.GameCalendar.PushOnApproval, PN.Calendar.FindStored(id))
+        if not published then PN.Print("Approved in GuildGate. Game calendar error: " .. tostring(err)) end
+    end
+    Pane.Refresh()
+    PN.GuildTab.RefreshBadge()
+    PN.GuildTab.RefreshEvents()
+end
+
+function BuildRow(index)
     local row = CreateFrame("Button", nil, win.dayList)
     row:SetHeight(34)
 
@@ -329,62 +399,52 @@ local function BuildRow(index)
     -- a menu is the wrong shape for it. The dropdown keeps the rarer
     -- verdicts (more details, discuss, delayed).
     row.approve = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.approve:SetSize(74, 20)
+    row.approve:SetSize(90, 24)
     row.approve:SetText("Approve")
     row.approve:Hide()
-    row.approve:SetScript("OnClick", function(self)
-        local parent = self:GetParent()
-        local entry = parent.entry
-        if not entry then return end
+    row.approve:SetScript("OnClick", function() Review(row, "approved")
+    end)
 
-        -- A response picked in the dropdown but not yet saved is still the
-        -- officer's answer, so Approve honours it rather than throwing it
-        -- away. "Approved" is only the default for an untouched dropdown.
-        --
-        -- Picking "Denied" and then pressing Approve is contradictory, so
-        -- that one case is not silently obeyed: Approve means approve.
-        local pick = parent.pick
-        local verdict = "approved"
-        if type(pick) == "string" and pick ~= "" and pick ~= "denied" then
-            verdict = pick
+    row.clockLabel = row:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
+    row.clockLabel:SetText("Server time")
+    row.clockLabel:SetTextColor(unpack(PN.Skin.GOLD))
+    row.clock = PN.Skin.SearchBox(row,"HH:MM")
+    row.clock:SetWidth(54)
+    row.clock:SetMaxLetters(5)
+    row.clock:SetPoint("LEFT",row.clockLabel,"RIGHT",12,0)
+    row.clock:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+    row.publish = CreateFrame("Button",nil,row,"UIPanelButtonTemplate")
+    row.publish:SetSize(165,24)
+    row.publish:SetPoint("LEFT",row.clock,"RIGHT",12,0)
+    row.publish:SetScript("OnClick",function()
+        local entry = row.entry
+        if not entry or entry.response ~= "approved" or not PN.Calendar.CanRespond() then return end
+        local valid,changed = PN.GameCalendar.SetTime(entry,row.clock:GetText())
+        if not valid then
+            PN.Print("Enter server time as HH:MM, for example 19:30.")
+            return
         end
-
-        local ok, why = PN.Calendar.Respond(entry.id, verdict)
-        if not ok then PN.Print(why or "could not approve that") return end
-        if verdict ~= "approved" then
-            PN.Print("saved: " .. (PN.Calendar.ResponseLabel(verdict) or verdict))
+        row.clock:ClearFocus()
+        local stored = PN.Calendar.FindStored(entry.id)
+        if changed then stored.guildTimeChanged = true end
+        if PN.GameCalendar.PushOnApproval(stored) and stored.guildTimeChanged then
+            stored.guildTimeChanged = nil
+            stored.revision = (stored.revision or 0) + 1
+            PN.Calendar.BroadcastOne(entry.id)
         end
-
-        -- An approved event goes on the game calendar too, so guildmates
-        -- without the addon see it. Never allowed to break the approval.
-        if verdict == "approved" and PN.GameCalendar
-            and PN.GameCalendar.PushOnApproval then
-            local fresh = PN.Calendar.FindStored(entry.id)
-            pcall(PN.GameCalendar.PushOnApproval, fresh or entry)
-        end
-        PN.Calendar.BroadcastOne(entry.id)
         Pane.Refresh()
-        if PN.GuildTab and PN.GuildTab.RefreshBadge then pcall(PN.GuildTab.RefreshBadge) end
-        if PN.GuildTab and PN.GuildTab.RefreshEvents then pcall(PN.GuildTab.RefreshEvents) end
+        PN.GuildTab.RefreshEvents()
     end)
 
     row.deny = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.deny:SetSize(62, 20)
+    row.deny:SetSize(76, 24)
     row.deny:SetText("Deny")
     row.deny:Hide()
-    row.deny:SetScript("OnClick", function(self)
-        local entry = self:GetParent().entry
-        if not entry then return end
-        local ok, why = PN.Calendar.Deny(entry.id)
-        if not ok then PN.Print(why or "could not deny that") return end
-        PN.Calendar.BroadcastOne(entry.id)
-        Pane.Refresh()
-        if PN.GuildTab and PN.GuildTab.RefreshBadge then pcall(PN.GuildTab.RefreshBadge) end
-        if PN.GuildTab and PN.GuildTab.RefreshEvents then pcall(PN.GuildTab.RefreshEvents) end
+    row.deny:SetScript("OnClick", function() Review(row, "denied")
     end)
 
     row.edit = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.edit:SetSize(56, 20)
+    row.edit:SetSize(72, 24)
     row.edit:SetText("Edit")
     row.edit:Hide()
     row.edit:SetScript("OnClick", function(self)
@@ -419,34 +479,20 @@ local function BuildRow(index)
     for _, r in ipairs(PN.Calendar.RESPONSES) do
         items[#items + 1] = { text = r.label, value = r.value }
     end
-    row.verdict = PN.Skin.Dropdown(row, 170, items, function(value)
+    row.verdict = PN.Skin.Dropdown(row, 196, items, function(value)
         row.pick = value or ""
     end, "Choose a response")
     row.verdict:Hide()
 
     row.save = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.save:SetSize(104, 22)
+    row.save:SetSize(122, 24)
     row.save:SetText("Save response")
     row.save:Hide()
-    row.save:SetScript("OnClick", function()
-        if not row.entry then return end
-        local ok, why = PN.Calendar.Respond(row.entry.id, row.pick or "")
-        if not ok then PN.Print(why or "could not save that") return end
-        PN.Calendar.BroadcastOne(row.entry.id)
-        PN.Print("response saved.")
-
-        -- Same rule as the Approve button: approving here publishes too.
-        if (row.pick or "") == "approved" and PN.GameCalendar
-            and PN.GameCalendar.PushOnApproval then
-            local fresh = PN.Calendar.FindStored(row.entry.id)
-            pcall(PN.GameCalendar.PushOnApproval, fresh)
-        end
-        Pane.Refresh()
-        if PN.GuildTab and PN.GuildTab.RefreshBadge then pcall(PN.GuildTab.RefreshBadge) end
+    row.save:SetScript("OnClick", function() Review(row, row.pick or "")
     end)
 
     row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.remove:SetSize(70, 20)
+    row.remove:SetSize(92, 24)
     row.remove:SetText("Withdraw")
     row.remove:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -6, 4)
     row.remove:Hide()
@@ -463,6 +509,7 @@ local function BuildRow(index)
     row:SetScript("OnClick", function(self)
         if not self.entry then return end
         win.openId = (win.openId ~= self.entry.id) and self.entry.id or nil
+        win.reveal = true
         RefreshDay()
     end)
     return row
@@ -476,8 +523,18 @@ function Pane.Toggle()
     if win and win:IsShown() then win:Hide() return end
     if not win then Pane.Build() end
     PN.Calendar.Sweep()
-    Pane.Refresh()
+    if PN.Calendar.CanRespond() then pcall(PN.GameCalendar.Ensure) end
+    local pending = PN.Calendar.CanRespond() and PN.Calendar.NextPending()
+    if pending then
+        shownYear, shownMonth = PN.Calendar.SplitKey(pending.day)
+        chosenDay, win.openId, win.reveal = pending.day, pending.id, true
+    end
     win:Show()
+    Pane.Refresh()
+    if PN.Sync.RequestCalendar then PN.Sync.RequestCalendar() end
+    if not PN.Settings.Get().guildSyncReceive then
+        PN.Print("Receiving guild updates is off. New guild proposals will not appear.")
+    end
 end
 
 function Pane.Build()
@@ -485,7 +542,8 @@ function Pane.Build()
 
     win = PN.Skin.Window("GuildGateCalendar", UIParent, "Guild calendar",
         "Interface\\Icons\\INV_Misc_Note_01")
-    win:SetSize(620, 460)
+    win:SetSize(752, 482)
+    win:SetFrameStrata("DIALOG")
     win:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     tinsert(UISpecialFrames, "GuildGateCalendar")
 
@@ -516,15 +574,21 @@ function Pane.Build()
     nextB:SetSize(24, 20); nextB:SetText(">")
     nextB:SetPoint("TOPRIGHT", gridCard, "TOPRIGHT", -10, -10)
 
+    local SelectDate = Pane.SelectDate
+    local function ChangeMonth()
+        local _, _, d = PN.Calendar.SplitKey(chosenDay)
+        SelectDate(PN.Calendar.DayKey(shownYear, shownMonth, math.min(d or 1, DaysIn(shownYear, shownMonth))))
+    end
+    win.prevMonth, win.nextMonth = prev, nextB
     prev:SetScript("OnClick", function()
         shownMonth = shownMonth - 1
         if shownMonth < 1 then shownMonth, shownYear = 12, shownYear - 1 end
-        RefreshGrid()
+        ChangeMonth()
     end)
     nextB:SetScript("OnClick", function()
         shownMonth = shownMonth + 1
         if shownMonth > 12 then shownMonth, shownYear = 1, shownYear + 1 end
-        RefreshGrid()
+        ChangeMonth()
     end)
 
     for i, label in ipairs(WEEKDAYS) do
@@ -558,9 +622,7 @@ function Pane.Build()
         cell:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         cell:SetScript("OnClick", function(self)
             if not self.day then return end
-            chosenDay = self.day
-            win.openId = nil
-            Pane.Refresh()
+            SelectDate(self.day)
         end)
         win.cells[i] = cell
     end
@@ -570,10 +632,19 @@ function Pane.Build()
     dayCard:SetPoint("TOPLEFT", gridCard, "TOPRIGHT", 8, 0)
     dayCard:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
 
+    local today = CreateFrame("Button", nil, gridCard, "UIPanelButtonTemplate")
+    today:SetSize(88, 24)
+    today:SetPoint("BOTTOM", gridCard, "BOTTOM", 0, 12)
+    today:SetText("Today")
+    today:SetScript("OnClick", function() SelectDate(PN.Calendar.Today()) end)
+    win.today = today
     win.dayLabel = PN.Skin.CardTitle(dayCard, "Pick a day")
+    win.dayLabel:SetWidth(218)
+    win.dayLabel:SetJustifyH("LEFT")
+    win.dayLabel:SetWordWrap(false)
 
     win.nextButton = CreateFrame("Button", nil, dayCard, "UIPanelButtonTemplate")
-    win.nextButton:SetSize(132, 22)
+    win.nextButton:SetSize(144, 24)
     win.nextButton:SetPoint("TOPRIGHT", dayCard, "TOPRIGHT", -8, -6)
     win.nextButton:SetText("Next pending")
     win.nextButton:SetScript("OnClick", function()
@@ -581,19 +652,17 @@ function Pane.Build()
         if not entry then return end
         local y, m = PN.Calendar.SplitKey(entry.day)
         shownYear, shownMonth = y, m
-        chosenDay, win.openId = entry.day, entry.id
+        chosenDay, win.openId, win.reveal = entry.day, entry.id, true
         Pane.Refresh()
     end)
 
-    win.dayList = CreateFrame("Frame", nil, dayCard)
-    win.dayList:SetPoint("TOPLEFT", dayCard, "TOPLEFT", 8, -34)
-    -- Clears the Add New Event button and its margin, and nothing else:
-    -- the form that used to sit here has its own window now.
-    win.dayList:SetPoint("BOTTOMRIGHT", dayCard, "BOTTOMRIGHT", -8, 44)
-
+    win.dayList, win.dayScroll = PN.Skin.ScrollList(dayCard, 40, 52, 8, 24)
+    win.empty = dayCard:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    win.empty:SetPoint("CENTER", win.dayScroll, "CENTER", 0, 0)
+    win.empty:SetWidth(280)
+    win.empty:SetTextColor(unpack(PN.Skin.MUTED))
+    win.empty:SetText("No events or proposals for this day.")
     win.rows = {}
-    -- More rows than before: the form moving out freed the room.
-    for i = 1, 14 do win.rows[i] = BuildRow(i) end
 
     -- Adding a proposal.
     --
@@ -620,14 +689,13 @@ function Pane.Build()
 
     win.addHint = dayCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     win.addHint:SetPoint("BOTTOMLEFT", dayCard, "BOTTOMLEFT", 12, 16)
-    win.addHint:SetPoint("RIGHT", dayCard, "RIGHT", -12, 0)
+    win.addHint:SetPoint("BOTTOMRIGHT", dayCard, "BOTTOMRIGHT", -12, 16)
     win.addHint:SetJustifyH("LEFT")
     win.addHint:SetWordWrap(true)
     win.addHint:SetTextColor(unpack(PN.Skin.MUTED))
 
-    local today = date("*t")
-    shownYear, shownMonth = today.year, today.month
     chosenDay = PN.Calendar.Today()
+    shownYear, shownMonth = PN.Calendar.SplitKey(chosenDay)
 
     return win
 end

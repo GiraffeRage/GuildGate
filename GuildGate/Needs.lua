@@ -159,6 +159,7 @@ function Needs.Add(title, itemID, kind, details, icon)
         if entry.title:lower() == title:lower() then
             -- Asking for the same thing again renews it rather than making
             -- a second row: the player means "still want this".
+            entry.icon = PN.ListingIcons.Resolve(PN.ListingIcons.Key(icon))
             entry.ts = time()
             return entry
         end
@@ -170,7 +171,7 @@ function Needs.Add(title, itemID, kind, details, icon)
         itemID = tonumber(itemID),
         kind = (type(kind) == "string" and kind ~= "") and kind or "other",
         details = Clean(details, LIM.body or 400),
-        icon = (type(icon) == "string" and icon ~= "") and icon or nil,
+        icon = PN.ListingIcons.Resolve(PN.ListingIcons.Key(icon)),
         ts = time(),
     }
     list[#list + 1] = entry
@@ -265,6 +266,9 @@ function Needs.Broadcast()
             PN.Sync.Esc(entry.details or ""),
             tostring(entry.ts or time()),
         }, "~")
+        -- A trailing key keeps the five original fields readable by older clients.
+        local key = PN.ListingIcons.Key(entry.icon)
+        if key then body = body .. "~" .. key end
         PN.Sync.SendNeeds(body)
     end
 end
@@ -299,6 +303,7 @@ function Needs.OnReceive(sender, body, Unesc)
         title = titleText,
         itemID = tonumber(itemID),
         kind = kindText,
+        icon = PN.ListingIcons.Resolve(f[6]),
         details = detailsText,
         ts = stamp,
     }

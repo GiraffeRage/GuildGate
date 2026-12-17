@@ -22,11 +22,9 @@ Built for **WoW Forever** (Interface 16001).
 - **Needs.** The other half of the board: what you are looking for, with optional details — how many, by when, what you will pay.
 - **Events.** Propose an event, have an officer approve it, and let guildmates sign up. Approved events can be pushed to the game's own calendar so people without the addon still see them.
 
-## Screenshots
+## First launch
 
-*(To be added.)*
-
-Worth capturing: the right-click menu with tags showing, a tagged enemy under their nameplate, the search window with results, and the Services tab.
+GuildGate offers a short guided tour once per account and add-on version. Choose **Start tour** to follow the highlighted controls, or **Skip** to dismiss it for this version. The guide waits until you are out of combat.
 
 ## Getting started
 
@@ -134,14 +132,13 @@ going.
 
 ## Events
 
-Propose an event with a day, a title and optional details. An officer
-approves or denies it; approved events appear to the whole guild and, if
-you ticked **sign-ups**, guildmates can put their name down.
+Open **J → GuildGate → calendar** or type `/gate calendar`. Choose a day, then **Add New Event**. Add a title and details, enable sign-ups if needed and press **Propose**. Check the chat message for the submission status.
 
-An officer can push an approved event to the game's own calendar, so
-guildmates not running the addon still see it. That is deliberately a
-button rather than something automatic: it is visible guild-wide and
-cannot be taken back quietly.
+Officers see a red count on the calendar icon. Opening the calendar selects the first pending proposal. Use **Next pending** to move between requests. **Approve** publishes to GuildGate's Events tab. Use **Save response** for other responses, such as asking for more details.
+
+GuildGate also requests a guild event on the game calendar when the realm and your permissions allow it. The game calendar uses the existing default of 19:00 for new proposals. A failed or unavailable game calendar leaves the GuildGate event in place. If a request times out, check the game calendar before retrying from Events. Withdraw unwanted events separately in GuildGate and in the game.
+
+GuildGate shares data between online guild members. Enable sending and receiving in `/gate`. A proposal can reach an offline officer later through a member who already has it. If nobody else was online at submission, the proposer must come online again to share it.
 
 ## Commands
 

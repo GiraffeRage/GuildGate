@@ -438,7 +438,7 @@ local function Build()
         .. "over a player you track, and the one-click button below."))
     Place(MakeCheckbox(content, "One-click button on enemies I do not track",
         "shitListButton",
-        "Puts a button where the tracked badge would be, on an enemy "
+        "Adds to the Kill list. The button appears on an enemy "
         .. "target you are not tracking. Clicking it tracks them, tags "
         .. "them Kill on Sight and dates your note for them."))
 
@@ -471,10 +471,11 @@ local function Build()
         "The same box as \"tracked by me\" on the guild page."))
 
     BeginCard("Guild", MARK_GUILD)
-    Place(MakeCheckbox(content, "Share my notes and tags with my guild", "guildSync"))
-    Place(MakeCheckbox(content, "Let guildmates' tags update what I see", "guildSyncReceive",
+    Place(MakeCheckbox(content, "Send guild updates (notes, listings and events)", "guildSync"))
+    Place(MakeCheckbox(content, "Receive guild updates and proposals", "guildSyncReceive",
         "Turn this off to keep your own view fixed. Others can still read what you share."))
     Place(MakeCheckbox(content, "Share my Services listings", "servicesSync"))
+    Place(MakeCheckbox(content, "Share my Needs listings", "needsSync"))
     Place(MakeCheckbox(content, "A tab on the guild window", "guildWindowTab",
         "Adds a tab to the guild window showing every service the guild offers."))
     -- The guild-wide settings used to be a card here. They moved to
@@ -630,7 +631,7 @@ SlashCmdList.GUILDGATE = function(message)
         local unit = "target"
         local okP, isP = pcall(UnitIsPlayer, unit)
         if not (okP and isP) then
-            PN.Print("target a player first, then run /gate whytrack")
+            PN.Print("Target a player first, then repeat the tracking check.")
             return
         end
         local okN, name, realm = pcall(UnitName, unit)
@@ -666,7 +667,7 @@ SlashCmdList.GUILDGATE = function(message)
             PN.Print(string.format(
                 "cleared: %d player(s), %d of my service(s), %d guild service author(s), %d need(s), %d guild need author(s). Settings kept.",
                 players, mine, authors, needs, needAuthors))
-            PN.Print("|cffffd100A /reload now writes the empty data to disk.|r")
+            PN.Print("|cffffd100Reload the interface or log out to save the reset.|r")
         else
             PN.Print("|cffff6060This clears every note, tag, service and need you have collected.|r")
             PN.Print("Settings are kept. Type |cffffd100/gate reset confirm|r to go ahead.")
@@ -693,7 +694,7 @@ SlashCmdList.GUILDGATE = function(message)
         end
     elseif cmd == "note" then
         if rest == "" then
-            PN.Print("use /gate note <name>")
+            PN.Print("Right-click a player's portrait and choose Player Note.")
         else
             PN.Window.OpenForPlayer(rest, nil, false)
         end
@@ -721,13 +722,9 @@ SlashCmdList.GUILDGATE = function(message)
             pcall(PN.Search.ApplyButtonSettings)
         end
     else
-        PN.Print("commands: |cffffd100/gate|r settings, "
-            .. "|cffffd100search|r <text>, |cffffd100note|r <name>, "
-            .. "|cffffd100services|r, |cffffd100needs|r, "
-            .. "|cffffd100events|r, |cffffd100sync|r, |cffffd100import|r")
-        PN.Print("also: |cffffd100/gate items|r, |cffffd100guildtab|r, "
-            .. "|cffffd100defaults|r (restore settings), "
-            .. "|cffffd100reset|r (clear collected data)")
+        PN.Print("Right-click your portrait and choose |cffffd100My Services and Needs|r to manage listings.")
+        PN.Print("Right-click another player's portrait for |cffffd100Player Note|r or |cffffd100Tags|r.")
+        PN.Print("Click the GuildGate minimap button to search or right-click it for settings. Open the guild page for the calendar.")
     end
 end
 

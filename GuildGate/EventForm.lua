@@ -14,7 +14,7 @@ local ADDON_NAME, PN = ...
 PN.EventForm = PN.EventForm or {}
 local Form = PN.EventForm
 
-local W, H = 420, 470
+local W, H = 476, 506
 local win
 
 -- The day the form is filling in, and the event being edited (nil when
@@ -61,12 +61,18 @@ local function Build()
     -- day on the calendar, and an event filed against the wrong day is the
     -- easiest mistake this window could allow.
     f.dayText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.dayText:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -32)
+    f.dayText:SetPoint("TOPLEFT", f, "TOPLEFT", 64, -32)
     f.dayText:SetTextColor(unpack(PN.Skin.GOLD))
+    f.dayBox = PN.Skin.SearchBox(f, "YYYY-MM-DD")
+    f.dayBox:SetPoint("LEFT", f.dayText, "RIGHT", 14, 0)
+    f.dayBox:SetWidth(112)
+    f.dayBox:SetMaxLetters(10)
+    f.dayBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    f.dayBox:Hide()
 
     -- Title -----------------------------------------------------------------
     local titleLabel = Label(f, "Title")
-    titleLabel:SetPoint("TOPLEFT", f.dayText, "BOTTOMLEFT", 0, -10)
+    titleLabel:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -56)
 
     f.titleBox = PN.Skin.SearchBox(f, "what you want to propose")
     f.titleBox:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 4, -4)
@@ -149,6 +155,7 @@ local function Build()
         "what it is, when, who it is for", 120)
     f.detailWell:SetPoint("TOPLEFT", detailLabel, "BOTTOMLEFT", 4, -4)
     f.detailWell:SetWidth(FIELD_W - 8 - PN.Skin.SCROLL_GUTTER)
+    f.detailBox:SetWidth(math.max(1, f.detailWell:GetWidth() - 12))
     if f.detailBox.SetMaxLetters and PN.Sync and PN.Sync.LIMITS then
         f.detailBox:SetMaxLetters(PN.Sync.LIMITS.body)
     end
@@ -181,13 +188,13 @@ local function Build()
     f.signupCheck:SetPoint("TOPLEFT", coLabel, "BOTTOMLEFT", 0, -44)
     f.signupCheck.text = f.signupCheck:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     f.signupCheck.text:SetPoint("LEFT", f.signupCheck, "RIGHT", 4, 0)
-    f.signupCheck.text:SetText("Let guild members sign up")
+    f.signupCheck.text:SetText("Allow sign-ups in GuildGate")
     f.signupCheck:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Let guild members sign up")
+        GameTooltip:AddLine("Allow sign-ups in GuildGate")
         GameTooltip:AddLine(
-            "Once an officer approves this event, guildmates can add "
-            .. "themselves to an attending list you can all see.",
+            "This controls the GuildGate roster. Approval also requests a WoW "
+            .. "Guild Event with its own roster, even when this box is off.",
             0.8, 0.8, 0.85, true)
         GameTooltip:Show()
     end)
@@ -209,8 +216,8 @@ local function Build()
     -- Why a proposal might be refused, shown in place rather than only in
     -- chat: the player is looking at this window, not at the chat frame.
     f.problem = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.problem:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 22)
-    f.problem:SetPoint("RIGHT", f.cancel, "LEFT", -8, 0)
+    f.problem:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 51)
+    f.problem:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD, 51)
     f.problem:SetJustifyH("LEFT")
     f.problem:SetWordWrap(true)
     f.problem:SetTextColor(1, 0.4, 0.4)
@@ -257,11 +264,13 @@ function Form.Open(day)
     local me = PN.MyFullName and PN.MyFullName()
     if me then win.organizerBox:SetText(me) end
 
+    win.dayBox:Hide()
     win.dayText:SetText("For " .. day)
     win.submit:SetText("Propose")
     if win.SetTitle then pcall(win.SetTitle, win, "Add new event")
     elseif win.windowTitle then win.windowTitle:SetText("Add new event") end
     win:Show()
+    if win.Raise then win:Raise() end
     win.titleBox:SetFocus()
 end
 
@@ -287,11 +296,15 @@ function Form.Edit(id)
         win.iconButton.texture:SetTexture(entry.icon)
     end
 
-    win.dayText:SetText("For " .. entry.day)
+    local movable = PN.Calendar.CanRespond() and not PN.GameCalendar.AlreadyPushed(entry)
+    win.dayText:SetText(movable and "Date (YYYY-MM-DD)" or "For " .. entry.day)
+    win.dayBox:SetText(entry.day)
+    win.dayBox:SetShown(movable)
     win.submit:SetText("Save")
     if win.SetTitle then pcall(win.SetTitle, win, "Edit event")
     elseif win.windowTitle then win.windowTitle:SetText("Edit event") end
     win:Show()
+    if win.Raise then win:Raise() end
     win.titleBox:SetFocus()
 end
 
@@ -329,6 +342,22 @@ function Form.Submit()
 
     local ok, why
     if editingID then
+        if win.dayBox:IsShown() and win.dayBox:GetText() ~= formDay then
+            local day = win.dayBox:GetText()
+            local y,m,d = PN.Calendar.SplitKey(day)
+            local current = PN.Calendar.FindStored(editingID)
+            if not current or current.day ~= formDay or not PN.Calendar.CanRespond()
+                or PN.GameCalendar.AlreadyPushed(current) then
+                win.problem:SetText("Reopen this proposal to check its date and status.")
+                return
+            end
+            if not y or not day:match("^%d%d%d%d%-%d%d%-%d%d$") or m<1 or m>12
+                or d<1 or d>PN.CalendarPane.DaysIn(y,m) or day<PN.Calendar.Today() then
+                win.problem:SetText("Enter today or a later date as YYYY-MM-DD.")
+                return
+            end
+            fields.day = day
+        end
         ok, why = PN.Calendar.Edit(editingID, fields)
         if ok then PN.Calendar.BroadcastOne(editingID) end
     else
@@ -336,7 +365,11 @@ function Form.Submit()
         entry, why = PN.Calendar.Add(formDay, fields.title, fields.icon,
             fields.body, fields)
         ok = entry ~= nil
-        if entry then PN.Calendar.BroadcastOne(entry.id) end
+        if entry and PN.Calendar.BroadcastOne(entry.id) then
+            PN.Print("Queued for officer review on " .. entry.day .. ".")
+        elseif entry then
+            PN.Print("Saved locally. The proposal was not queued for the guild. Check sharing settings.")
+        end
     end
 
     if not ok then
@@ -345,7 +378,9 @@ function Form.Submit()
     end
 
     Form.Hide()
-    if PN.CalendarPane and PN.CalendarPane.Refresh then
+    if fields.day then
+        PN.CalendarPane.SelectDate(fields.day, editingID)
+    elseif PN.CalendarPane and PN.CalendarPane.Refresh then
         pcall(PN.CalendarPane.Refresh)
     end
     if PN.GuildTab and PN.GuildTab.RefreshBadge then

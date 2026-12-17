@@ -26,6 +26,39 @@ local function Store()
 end
 Calendar.Store = Store
 
+-- 3.15.0 sometimes filed the answer under the reviewing officer. Only
+-- merge when both copies match, one is pending and the other is filed
+-- under its responder. Leave unrelated entries and ambiguous IDs alone.
+function Calendar.RepairReviews()
+    local db, pending = Store(), {}
+    local function remember(e)
+        if e.id and (e.response or "") == "" and not e.revision then
+            if pending[e.id] then pending[e.id] = true else pending[e.id] = e end
+        end
+    end
+    for _, e in ipairs(db.events) do remember(e) end
+    for _, list in pairs(db.guildEvents) do
+        for _, e in ipairs(list) do remember(e) end
+    end
+    for owner, list in pairs(db.guildEvents) do
+        for i = #list, 1, -1 do
+            local answer = list[i]
+            local original = pending[answer.id]
+            if type(original) == "table" and answer.respondedBy
+                and PN.Sync.Canon(owner) == PN.Sync.Canon(answer.respondedBy)
+                and (answer.response or "") ~= "" and original.day == answer.day
+                and original.title == answer.title and original.body == answer.body
+                and original.organizer == answer.organizer then
+                original.response, original.respondedBy = answer.response, answer.respondedBy
+                original.respondedAt, original.revision = answer.respondedAt, answer.revision or 1
+                original.pushedToGame = original.pushedToGame or answer.pushedToGame
+                table.remove(list, i)
+                pending[answer.id] = nil
+            end
+        end
+    end
+end
+
 --- An event stays on the calendar for a week after its day, then goes. A
 --- proposal nobody acted on is not worth keeping, and the saved file would
 --- otherwise grow forever.
@@ -69,6 +102,12 @@ function Calendar.DayKey(y, m, d)
 end
 
 function Calendar.Today()
+    if C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime then
+        local ok, t = pcall(C_DateAndTime.GetCurrentCalendarTime)
+        if ok and t and t.year and t.month and t.monthDay then
+            return Calendar.DayKey(t.year, t.month, t.monthDay)
+        end
+    end
     local t = date and date("*t") or nil
     if not t then return Calendar.DayKey(2026, 1, 1) end
     return Calendar.DayKey(t.year, t.month, t.day)
@@ -181,6 +220,7 @@ function Calendar.Add(day, title, icon, body, opts)
     if type(day) ~= "string" or not Calendar.SplitKey(day) then
         return nil, "pick a day first"
     end
+    if day < Calendar.Today() then return nil, "choose today or a future date" end
     if type(title) ~= "string" or title:match("^%s*$") then
         return nil, "give it a title first"
     end
@@ -230,6 +270,7 @@ function Calendar.Edit(id, fields)
     if not target then return false, "that event is not stored here" end
 
     local substantive = false
+    local oldBody, oldOrg, oldCo = target.body, target.organizer, target.coOrganizer
     if fields.title ~= nil then
         local t = Clean(fields.title, Calendar.LIMITS.title)
         if not t then return false, "give it a title first" end
@@ -257,11 +298,19 @@ function Calendar.Edit(id, fields)
         target.signup = want
     end
 
-    if substantive and (target.response or "") ~= "" then
+    -- Supplying requested details is a resubmission even if the title,
+    -- date and sign-up setting did not change.
+    local answered = target.response == "details" and
+        (oldBody ~= target.body or oldOrg ~= target.organizer or oldCo ~= target.coOrganizer)
+    if (substantive or answered) and (target.response or "") ~= "" then
         if not (PN.Ranks and PN.Ranks.IsOfficer()) then
             target.response, target.respondedBy, target.respondedAt = "", nil, nil
         end
     end
+    if substantive then
+        target.pushedToGame, target.pushPending, target.guildEventConfirmed, target.pushError = nil, nil, nil, nil
+    end
+    target.revision = (target.revision or 0) + 1
     target.ts = time()
     return true
 end
@@ -323,23 +372,13 @@ function Calendar.Respond(id, response)
     end
     if not valid then return false, "unknown response" end
 
-    local db = Store()
-    local me = PN.MyFullName and PN.MyFullName() or "?"
-    for _, entry in ipairs(db.events) do
-        if entry.id == id then
-            entry.response, entry.respondedBy, entry.respondedAt = response, me, time()
-            return true
-        end
-    end
-    for _, list in pairs(db.guildEvents) do
-        for _, entry in ipairs(list or {}) do
-            if entry.id == id then
-                entry.response, entry.respondedBy, entry.respondedAt = response, me, time()
-                return true
-            end
-        end
-    end
-    return false, "that event is gone"
+    local entry = Calendar.FindStored(id)
+    if not entry then return false, "that event is gone" end
+    entry.response = response
+    entry.respondedBy = PN.MyFullName and PN.MyFullName() or "?"
+    entry.respondedAt = time()
+    entry.revision = (entry.revision or 0) + 1
+    return true
 end
 
 --- Everything on the calendar, mine and the guild's, newest day first.
@@ -381,6 +420,7 @@ function Calendar.All()
 
     table.sort(out, function(a, b)
         if a.day ~= b.day then return a.day < b.day end
+        if a.ts == b.ts then return tostring(a.id) < tostring(b.id) end
         return (a.ts or 0) < (b.ts or 0)
     end)
     return out
@@ -456,6 +496,8 @@ local function Encode(entry, Esc)
         -- only knows who SENT the message, and for a relay that is not
         -- the person who proposed the thing.
         Esc(entry.author or ""),
+        tostring(entry.revision or 0),
+        entry.gameHour and tostring(entry.gameHour*60 + (entry.gameMinute or 0)) or "",
     }, "~")
 end
 
@@ -492,10 +534,10 @@ function Calendar.Broadcast(relaying)
 
     -- Other people's events. Relayed on their behalf, marked as a relay,
     -- and skipped entirely if somebody else has just relayed them.
-    for _, list in pairs(db.guildEvents) do
+    for owner, list in pairs(db.guildEvents) do
         for _, entry in ipairs(list or {}) do
-            if Calendar.ShouldRelay(entry.id) then
-                PN.Sync.SendEvent(Encode(entry, Esc), true)
+            entry.author = entry.author or owner
+            if Calendar.ShouldRelay(entry.id) and PN.Sync.SendEvent(Encode(entry, Esc), true) then
                 Calendar.NoteSeen(entry.id)
             end
         end
@@ -600,16 +642,30 @@ end
 
 --- Send a single event, for one edit rather than the whole list.
 function Calendar.BroadcastOne(id)
-    if not (PN.Sync and PN.Sync.SendEvent and PN.Sync.Esc) then return end
-    local Esc = PN.Sync.Esc
-    for _, entry in ipairs(Store().events) do
-        if entry.id == id then PN.Sync.SendEvent(Encode(entry, Esc)) return end
-    end
-    for _, list in pairs(Store().guildEvents) do
-        for _, entry in ipairs(list or {}) do
-            if entry.id == id then PN.Sync.SendEvent(Encode(entry, Esc)) return end
+    local db = Store()
+    local sent = false
+    for _, entry in ipairs(db.events) do
+        if entry.id == id then
+            sent = PN.Sync.SendEvent(Encode(entry, PN.Sync.Esc), false)
+            break
         end
     end
+    if not sent then
+        for owner, list in pairs(db.guildEvents) do
+            for _, entry in ipairs(list) do
+                if entry.id == id then
+                    entry.author = owner
+                    sent = PN.Sync.SendEvent(Encode(entry, PN.Sync.Esc), true)
+                    break
+                end
+            end
+            if sent then break end
+        end
+    end
+    if not sent then
+        PN.Print("Saved locally only. Check guild sync and guild membership, then retry.")
+    end
+    return sent
 end
 
 --- Take an event off the wire.
@@ -627,10 +683,12 @@ function Calendar.OnReceive(sender, body, Unesc, isRelay)
     if not Split then return end
     local f = Split(body)
 
-    local id, day, title, icon = f[1], f[2], f[3], f[4]
+    local id, day, title, icon = f[1], f[2], f[3], f[4] or ""
     local response, respondedBy = f[5] or "", f[6] or ""
     if not id or id == "" then return end
-    if not Calendar.SplitKey(Unesc(day or "")) then return end
+    local year, month, dayNum = Calendar.SplitKey(Unesc(day or ""))
+    if not year or year < 1970 or year > 9999 or month < 1 or month > 12
+        or dayNum < 1 or dayNum > 31 then return end
 
     -- Fields 7 onward grew over time, so decide by how many arrived
     -- rather than by trying patterns until one sticks:
@@ -679,7 +737,8 @@ function Calendar.OnReceive(sender, body, Unesc, isRelay)
 
     local clean = {
         id = cleanID,
-        day = Unesc(day),
+        revision = tonumber(f[13]) or 0,
+        day = Calendar.DayKey(year, month, dayNum),
         title = cleanTitle,
         icon = (icon ~= "") and Unesc(icon) or Calendar.ICONS[1].path,
         response = Unesc(response),
@@ -695,39 +754,70 @@ function Calendar.OnReceive(sender, body, Unesc, isRelay)
         -- Filled in below once the owner is known.
         ts = time(),
     }
-    if clean.title == "" then return end
+    -- Field 14 is optional on older versions. Never trust a peer to
+    -- certify that an event was published. Verify it in WoW locally.
+    local minutes = tonumber(f[14])
+    if minutes and minutes>=0 and minutes<1440 and minutes%1==0 then
+        clean.gameHour,clean.gameMinute = math.floor(minutes/60), minutes%60
+    end
+    if clean.revision < 0 or clean.revision > 1000000000 or clean.revision % 1 ~= 0 then return end
 
     local db = Store()
 
-    -- An answer to one of MY proposals: keep my copy, take their verdict.
+    -- Older officers sent an answer as an original E with the proposer
+    -- in field 12. Keep it under the proposer, including on a late join.
+    local stated = author ~= "" and Unesc(author) or nil
+    if isRelay and not stated then return end
+    local owner = (isRelay or clean.respondedBy) and stated or sender
+    if not owner or owner == "" then return end
+    clean.author = owner
+
+    -- A cached proposal must not reopen a decision. A deliberate edit
+    -- or reset increments the revision, including when it clears a verdict.
+    local function newer(old)
+        local rev = old.revision or 0
+        if clean.revision ~= rev then return clean.revision > rev end
+        if clean.response == "" and (old.response or "") ~= "" then return false end
+        if clean.response ~= "" and (old.response or "") == "" then return true end
+        if not isRelay and not f[13] then return true end
+        return (clean.respondedBy or "") > (old.respondedBy or "")
+    end
+
+    local function sameSlot(old)
+        return clean.day==old.day and clean.title==old.title and (not clean.gameHour
+            or (clean.gameHour==(old.gameHour or 19) and clean.gameMinute==(old.gameMinute or 0)))
+    end
     for _, mine in ipairs(db.events) do
         if mine.id == clean.id then
-            if clean.response ~= "" then
-                mine.response = clean.response
-                mine.respondedBy = clean.respondedBy
+            if newer(mine) and (clean.respondedBy or isRelay) then
+                if not sameSlot(mine) then
+                    mine.guildEventConfirmed, mine.pushError, mine.pushedToGame, mine.pushPending = nil,nil,nil,nil
+                end
+                if clean.gameHour then mine.gameHour, mine.gameMinute = clean.gameHour, clean.gameMinute end
+                if clean.revision > (mine.revision or 0) and isRelay
+                    and PN.Sync.Canon(owner) == PN.Sync.Canon(PN.MyFullName()) then
+                    mine.day, mine.title, mine.body, mine.icon = clean.day, clean.title, clean.body, clean.icon
+                    mine.organizer, mine.coOrganizer, mine.signup = clean.organizer, clean.coOrganizer, clean.signup
+                end
+                mine.response, mine.respondedBy = clean.response, clean.respondedBy
+                mine.revision = clean.revision
             end
             return
         end
     end
 
-    -- Who this event belongs to. For a relay that is the author carried
-    -- in the body; for a first-hand announcement it is the sender. A relay
-    -- that arrives without an author is dropped rather than misfiled --
-    -- an event under the wrong owner is worse than one that did not
-    -- arrive, because the owner is who may withdraw it.
-    local owner = sender
-    if isRelay then
-        local stated = (author ~= "") and Unesc(author) or nil
-        if not stated then return end
-        owner = stated
+    if PN.Services and PN.Services.IsSelfAuthor(owner) then return end
+    if owner == PN.MyFullName() then return end
+    -- Preserve one owner even if the realm suffix changes between a
+    -- sender's own message and a guildmate's relay.
+    if not db.guildEvents[owner] then
+        for known in pairs(db.guildEvents) do
+            if PN.Sync.Canon(known) == PN.Sync.Canon(owner) then
+                owner, clean.author = known, known
+                break
+            end
+        end
     end
-
-    -- Never file a relay of my own event as somebody else's: I already
-    -- have it in db.events, and a second copy would show up twice.
-    local me = PN.MyFullName and PN.MyFullName()
-    if me and owner == me then return end
-
-    clean.author = owner
 
     db.guildEvents[owner] = db.guildEvents[owner] or {}
     local list = db.guildEvents[owner]
@@ -745,7 +835,15 @@ function Calendar.OnReceive(sender, body, Unesc, isRelay)
     end
     for i, existing in ipairs(list) do
         if existing.id == clean.id then
-            list[i] = clean        -- a newer copy of the same event
+            if newer(existing) then
+                clean.ts = existing.ts or clean.ts
+                if sameSlot(existing) then
+                    clean.pushedToGame, clean.pushPending = existing.pushedToGame, existing.pushPending
+                    clean.guildEventConfirmed, clean.pushError = existing.guildEventConfirmed, existing.pushError
+                    if not clean.gameHour then clean.gameHour, clean.gameMinute = existing.gameHour, existing.gameMinute end
+                end
+                list[i] = clean
+            end
             return
         end
     end

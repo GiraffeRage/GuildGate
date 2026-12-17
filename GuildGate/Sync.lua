@@ -60,6 +60,8 @@ local function Canon(name)
     return text
 end
 
+Sync.Canon = Canon
+
 local function MyName()
     local name = PN.MyFullName()
     return name
@@ -265,18 +267,22 @@ local msgCounter = 0
 local SEND_INTERVAL = 0.25     -- seconds between messages, so 4/sec
 local MAX_QUEUE     = 400      -- beyond this we are malfunctioning, not busy
 
-local sendQueue, queueHead, sendPump = {}, 1, nil
+-- Removing the first element makes #queue undefined in Lua 5.1.
+-- Keep a tail so a message queued between pump ticks cannot be lost.
+local sendQueue, queueHead, queueTail, sendPump = {}, 1, 0, nil
 
 local function RawSendNow(text)
     if not (C_ChatInfo and type(C_ChatInfo.SendAddonMessage) == "function") then return false end
     if not IsInGuild or not IsInGuild() then return false end
-    local ok = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, "GUILD")
-    return ok
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, "GUILD")
+    local codes = Enum and Enum.SendAddonMessageResult
+    return ok and result ~= false and (not codes or type(result) ~= "number"
+        or result == codes.Success)
 end
 
 --- How many messages are waiting. Tests and /gg debug read this.
 function Sync.QueueLength()
-    return #sendQueue - queueHead + 1
+    return queueTail - queueHead + 1
 end
 
 local function StartPump()
@@ -291,12 +297,18 @@ local function StartPump()
         local text = sendQueue[queueHead]
         if text == nil then
             -- Empty: reset rather than letting the indices grow forever.
-            sendQueue, queueHead = {}, 1
+            sendQueue, queueHead, queueTail = {}, 1, 0
             return
         end
         sendQueue[queueHead] = nil
         queueHead = queueHead + 1
-        RawSendNow(text)
+        if not RawSendNow(text) and text:match("^%d+|[ER]|") then
+            local now = time()
+            if not self.warned or now - self.warned > 30 then
+                self.warned = now
+                PN.Print("Calendar sync failed. Your saved events will be shared again on the next guild sync.")
+            end
+        end
     end)
 end
 
@@ -310,7 +322,7 @@ function Sync.__Drain(limit)
         RawSendNow(text)
         n = n + 1
     end
-    if sendQueue[queueHead] == nil then sendQueue, queueHead = {}, 1 end
+    if sendQueue[queueHead] == nil then sendQueue, queueHead, queueTail = {}, 1, 0 end
     return n
 end
 
@@ -319,8 +331,9 @@ local function RawSend(text)
     -- A queue this long means something is wrong -- a relay loop, or a
     -- guild list that has grown past what this transport should carry.
     -- Dropping is better than spending the next five minutes sending.
-    if (#sendQueue - queueHead + 1) >= MAX_QUEUE then return false end
-    sendQueue[#sendQueue + 1] = text
+    if (queueTail - queueHead + 1) >= MAX_QUEUE then return false end
+    queueTail = queueTail + 1
+    sendQueue[queueTail] = text
     StartPump()
     return true
 end
@@ -331,7 +344,7 @@ local function Send(kind, body)
     if not IsInGuild or not IsInGuild() then return false end
 
     local header = PROTOCOL .. "|" .. kind .. "|"
-    if #header + #body <= MAX_BYTES then
+    if #header + 4 + #body <= MAX_BYTES then
         return RawSend(header .. "0|1|" .. body)
     end
 
@@ -344,11 +357,16 @@ local function Send(kind, body)
         parts[#parts + 1] = body:sub(i, i + CHUNK_BODY - 1)
         i = i + CHUNK_BODY
     end
+    if Sync.QueueLength() + #parts > MAX_QUEUE then return false end
     for index, part in ipairs(parts) do
-        RawSend(string.format("%d|%s|%d:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part))
+        if not RawSend(string.format("%d|%s|%d:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part)) then
+            return false
+        end
     end
     return true
 end
+
+Sync.Send = Send
 
 --- Share one player's note and tags.
 function Sync.BroadcastNote(name, realm)
@@ -386,8 +404,10 @@ end
 function Sync.SendServices(body)
     if not Settings().servicesSync then return false end
     return Send("S", body)
-end
-
+end
+
+
+
 --- Needs builds its own bodies, so it needs the same escaping we use.
 --- Unesc goes with it: a caller that encodes has to be able to decode, and
 --- Calendar.OnReceive is handed it as an argument.
@@ -429,6 +449,13 @@ end
 --- Ask the guild for what they have. Answered by everyone running the addon.
 function Sync.RequestAll()
     Send("Q", Esc(MyName()))
+end
+
+local lastCalendarQuery
+function Sync.RequestCalendar()
+    local now = time()
+    if not Settings().guildSyncReceive or (lastCalendarQuery and now - lastCalendarQuery < 30) then return end
+    if Send("C", "") then lastCalendarQuery = now end
 end
 
 --- Answer a request after a short random pause.
@@ -504,6 +531,11 @@ local function HandlePayload(sender, kind, body)
             end
         end
 
+    elseif kind == "C" then
+        -- Refresh just the calendar when an officer opens the review window.
+        if PN.Calendar and Settings().guildSync then
+            Sync.AnswerLater(PN.Calendar.Broadcast)
+        end
     elseif kind == "Q" then
         -- Someone asked what we have. Answer with notes, services and needs,
         -- each gated by its own setting: a player who shares services but not
@@ -548,12 +580,16 @@ local function HandlePayload(sender, kind, body)
         -- A Services listing.
         if PN.Services and PN.Services.OnReceive then
             PN.Services.OnReceive(sender, body, Unesc)
+            if PN.GuildTab and PN.GuildTab.View() and PN.GuildTab.View():IsShown() then PN.GuildTab.Fill() end
+            if PN.Search then PN.Search.Refresh() end
         end
 
     elseif kind == "D" then
         -- A Needs entry. Same shape as S, different list.
         if PN.Needs and PN.Needs.OnReceive then
             PN.Needs.OnReceive(sender, body, Unesc)
+            if PN.GuildTab and PN.GuildTab.View() and PN.GuildTab.View():IsShown() then PN.GuildTab.Fill() end
+            if PN.Search then PN.Search.Refresh() end
         end
 
     elseif kind == "E" or kind == "R" then
@@ -621,7 +657,7 @@ local function HandlePayload(sender, kind, body)
 end
 
 local function OnAddonMessage(prefix, text, channel, sender)
-    if prefix ~= PREFIX then return end
+    if channel ~= "GUILD" or prefix ~= PREFIX then return end
     if type(text) ~= "string" then return end
 
     -- Our own broadcasts come back to us; ignore them.
@@ -1001,8 +1037,12 @@ end
 function Sync.Register()
     if registered then return true end
     if not (C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) then return false end
-    local ok = pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
-    if not ok then return false end
+    local ok, result = pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
+    local codes = Enum and Enum.RegisterAddonMessagePrefixResult
+    if not ok or result == false or (codes and type(result) == "number"
+        and result ~= codes.Success and result ~= codes.DuplicatePrefix) then
+        return false
+    end
     registered = true
 
     local frame = CreateFrame("Frame")

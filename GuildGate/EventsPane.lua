@@ -16,37 +16,7 @@ local ADDON_NAME, PN = ...
 PN.EventsPane = PN.EventsPane or {}
 local Pane = PN.EventsPane
 
-local ROWS = 9
-
--- A shut row's height, and a generous guess at an open one.
---
--- These only decide WHERE THE LIST STARTS when a row is open; the refresh
--- loop below measures every row properly as it places it. Over-estimating
--- here costs a little context above the open row, which is harmless;
--- under-estimating would put the open row back off the bottom, which is
--- the bug this exists to prevent. So it guesses high.
--- 44, not 34: the row became a card with a 5px inset top and bottom, so
--- 34 left exactly 24px of usable height for a 26px icon and a detail line
--- under it. The icon was clipped by the card's own bottom edge.
-local SHUT_H = 44
-local function OpenHeight(entry)
-    local h = SHUT_H
-    if not entry then return h end
-    -- Description, co-organizer and "Approved by" lines.
-    if entry.body and entry.body ~= "" then h = h + 44 end
-    if entry.coOrganizer and entry.coOrganizer ~= "" then h = h + 14 end
-    if entry.respondedBy then h = h + 14 end
-    -- Attending list and its button.
-    if entry.signup then h = h + 30 + 26 end
-    -- The officer's game-calendar button.
-    h = h + 26
-    -- The edit / withdraw line, when the event is ours to change.
-    if entry.source ~= "game" and PN.Calendar and PN.Calendar.CanRemove
-        and PN.Calendar.CanRemove(entry) then
-        h = h + 26
-    end
-    return h + 12
-end
+local SHUT_H = 48
 local view            -- the card, built once
 local openId          -- which event is expanded
 
@@ -213,8 +183,8 @@ local function BuildRow(parent, index)
 
     -- "Withdraw", the word the calendar window already uses for this.
     row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.remove:SetSize(76, 22)
-    row.remove:SetText("Withdraw")
+    row.remove:SetSize(110, 22)
+    row.remove:SetText("Withdraw event")
     row.remove:Hide()
     row.remove:SetScript("OnClick", function(self)
         local entry = self:GetParent().entry
@@ -257,7 +227,7 @@ local function BuildRow(parent, index)
     -- button rather than something automatic: it is visible guild-wide and
     -- cannot be taken back quietly.
     row.push = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.push:SetSize(150, 22)
+    row.push:SetSize(186, 22)
     row.push:Hide()
     row.push:SetScript("OnClick", function(self)
         local entry = self:GetParent().entry
@@ -276,9 +246,8 @@ local function BuildRow(parent, index)
             return
         end
 
-        local ok, why = PN.GameCalendar.Push(entry)
-        if not ok then PN.Print(why or "could not add that") return end
-        PN.Print("added \"" .. tostring(entry.title) .. "\" to the game calendar")
+        PN.GameCalendar.PushOnApproval(entry)
+        if PN.CalendarPane then PN.CalendarPane.Refresh() end
         Pane.Refresh()
     end)
 
@@ -294,6 +263,7 @@ local function BuildRow(parent, index)
             openId = nil
         else
             openId = self.entry.id
+            view.list.focusRow = self
         end
         Pane.Refresh()
     end)
@@ -334,41 +304,12 @@ function Pane.Refresh()
             or "No upcoming events.\n\nProposals appear here once an officer approves them.")
     end
 
-    local listH = view.list:GetHeight() or 0
-
-    -- Where to start the list.
-    --
-    -- Rows that do not fit are dropped off the bottom, and an OPEN row is
-    -- much taller than a shut one. Clicking the last visible event there-
-    -- fore used to make it vanish outright: it grew, stopped fitting, and
-    -- was hidden. There is no scrollbar on this pane, so instead the list
-    -- starts far enough down that the open row is always on screen.
-    local first = 1
-    if openId then
-        local openIndex
-        for i, e in ipairs(events) do
-            if e.id == openId then openIndex = i break end
-        end
-        if openIndex then
-            -- Walk back from the open row, adding the shut rows above it
-            -- for as long as they fit, so it keeps as much context as the
-            -- space allows rather than jumping to the top of the screen.
-            local used = OpenHeight(events[openIndex])
-            first = openIndex
-            for i = openIndex - 1, 1, -1 do
-                local nextUp = SHUT_H + 3
-                if used + nextUp > listH then break end
-                used = used + nextUp
-                first = i
-            end
-        end
-    end
-
-    local y, stop = 0, false
-    for slot, row in ipairs(view.rows) do
-        local i = first + slot - 1
+    for i = #view.rows + 1, #events do view.rows[i] = BuildRow(view.list, i) end
+    local y = 0
+    for i, row in ipairs(view.rows) do
         local entry = events[i]
-        if entry and not stop then
+        if entry then
+            PN.Skin.PlaceRow(row, y)
             row.entry = entry
             row.icon:SetTexture(entry.icon or PN.Calendar.ICONS[1].path)
             row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -384,6 +325,10 @@ function Pane.Refresh()
             if entry.source == "game" then
                 bits[#bits + 1] = "|cff9d9d9dgame calendar|r"
             end
+            local stored = entry.source ~= "game" and PN.Calendar.FindStored(entry.id)
+            if stored and stored.gameHour then
+                bits[#bits+1] = PN.GameCalendar.TimeText(entry) .. " server time"
+            end
             if entry.signup then
                 local n = PN.Calendar.AttendeeCount(entry.id)
                 bits[#bits + 1] = "|cffffd100" .. n
@@ -395,7 +340,9 @@ function Pane.Refresh()
             -- Paint the card for its state now, so an open one reads as
             -- open without having to hover it.
             if row.Tint then row:Tint(false) end
-            local h = SHUT_H
+            local titleH = PN.Skin.RowText(row.title, row, 45, 9, 40 + row.when:GetStringWidth(), open)
+            local top = 12 + math.max(14, titleH)
+            local h = math.max(SHUT_H, top + PN.Skin.RowText(row.detail, row, 45, top, 24, open) + 10)
             if open then
                 local extra = {}
                 if entry.body and entry.body ~= "" then extra[#extra + 1] = entry.body end
@@ -405,13 +352,12 @@ function Pane.Refresh()
                 if entry.respondedBy then
                     extra[#extra + 1] = "|cff9d9d9dApproved by|r " .. entry.respondedBy
                 end
+                if entry.source ~= "game" and PN.Calendar.CanRespond() then
+                    extra[#extra+1] = PN.GameCalendar.Status(entry)
+                end
                 row.more:SetText(table.concat(extra, "\n"))
                 row.more:SetShown(#extra > 0)
-                -- row.more hangs at a fixed -32 from the icon and grows
-                -- DOWNWARD, so the running height has to start from where
-                -- it actually ends, not from a guess.
-                local moreH = (#extra > 0 and (row.more:GetStringHeight() or 12) or 0)
-                h = h + (#extra > 0 and (moreH + 8) or 4)
+                if #extra > 0 then h = h + PN.Skin.RowText(row.more, row, 45, h, 24, true) + 8 end
 
                 -- The attending list, which is the point of sign-ups.
                 if entry.signup then
@@ -424,24 +370,12 @@ function Pane.Refresh()
                     else
                         row.roster:SetText("|cff9d9d9dNobody has signed up yet.|r")
                     end
-                    row.roster:ClearAllPoints()
-                    -- Anchored BELOW the description rather than at a
-                    -- computed offset from the icon. The old "-h + 26"
-                    -- only cleared row.more while row.more was a single
-                    -- line; with a description, a co-organizer and an
-                    -- "Approved by" line it landed on top of them.
-                    if #extra > 0 then
-                        row.roster:SetPoint("TOPLEFT", row.more, "BOTTOMLEFT", 0, -6)
-                    else
-                        row.roster:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -32)
-                    end
-                    row.roster:SetPoint("RIGHT", row, "RIGHT", -24, 0)
                     row.roster:Show()
-                    h = h + (row.roster:GetStringHeight() or 12) + 8
+                    h = h + PN.Skin.RowText(row.roster, row, 45, h, 24, true) + 8
 
                     if PN.Calendar.CanSignUp(entry) then
                         local mine = PN.Calendar.AmSignedUp(entry.id)
-                        row.signup:SetText(mine and "Withdraw" or "Sign up for event")
+                        row.signup:SetText(mine and "Leave sign-up" or "Sign up for event")
                         row.signup:ClearAllPoints()
                         row.signup:SetPoint("TOPLEFT", row, "TOPLEFT", 34, -h)
                         row.signup:Show()
@@ -464,10 +398,10 @@ function Pane.Refresh()
                     row.push:Show()
                     h = h + 26
                 elseif PN.Ranks and PN.Ranks.IsOfficer()
-                    and PN.GameCalendar and PN.GameCalendar.CanCreate() then
+                    and PN.GameCalendar then
                     local done = PN.GameCalendar.AlreadyPushed(entry)
-                    row.push:SetText(done and "On the game calendar"
-                        or "Add to game calendar")
+                    row.push:SetText(PN.GameCalendar.Pending(entry) and "Waiting for WoW" or done and "WoW confirmed"
+                        or "Publish Guild Event")
                     row.push:SetEnabled(not done)
                     row.push:ClearAllPoints()
                     row.push:SetPoint("TOPLEFT", row, "TOPLEFT", 34, -h)
@@ -504,23 +438,15 @@ function Pane.Refresh()
                 row.arrow:SetText("+")
             end
 
-            if listH > 0 and y + h > listH then
-                stop = true
-                row:Hide()
-                row.entry = nil
-            else
-                row:SetHeight(h)
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", view.list, "TOPLEFT", 0, -y)
-                row:SetPoint("TOPRIGHT", view.list, "TOPRIGHT", 0, -y)
-                y = y + h + 3
-                row:Show()
-            end
+            if open then h = h + 7 end
+            row:SetHeight(h)
+            y = y + h + 3
         else
             row.entry = nil
             row:Hide()
         end
     end
+    view.list:Finish(y)
 end
 
 -- ---------------------------------------------------------------------------
@@ -579,13 +505,11 @@ function Pane.Build(parent, width)
     view.gameToggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     view.summary = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    view.summary:SetPoint("LEFT", view.box, "RIGHT", 12, 0)
+    view.summary:SetPoint("TOPRIGHT", view, "TOPRIGHT", -14, -8)
     -- On the header bar, which is dark whatever it sits on.
     PN.Skin.BarInk(view.summary, PN.Skin.BAR_TEXT)
 
-    view.list = CreateFrame("Frame", nil, view)
-    view.list:SetPoint("TOPLEFT", view, "TOPLEFT", 10, -58)
-    view.list:SetPoint("BOTTOMRIGHT", view, "BOTTOMRIGHT", -10, 10)
+    view.list, view.scroll = PN.Skin.ScrollList(view, 58, 10)
 
     view.empty = view:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     -- Centred in the list, not just centred text near its top. It was
@@ -594,9 +518,9 @@ function Pane.Build(parent, width)
     -- rather than the list's. Anchoring both edges to the list makes the
     -- width follow the list at any pane size, and CENTER/MIDDLE put the
     -- block in the middle of the space it is explaining.
-    view.empty:SetPoint("LEFT", view.list, "LEFT", 12, 0)
-    view.empty:SetPoint("RIGHT", view.list, "RIGHT", -12, 0)
-    view.empty:SetPoint("CENTER", view.list, "CENTER", 0, 0)
+    view.empty:SetPoint("LEFT", view.scroll, "LEFT", 12, 0)
+    view.empty:SetPoint("RIGHT", view.scroll, "RIGHT", -12, 0)
+    view.empty:SetPoint("CENTER", view.scroll, "CENTER", 0, 0)
     view.empty:SetJustifyH("CENTER")
     view.empty:SetJustifyV("MIDDLE")
     view.empty:SetTextColor(unpack(
@@ -604,7 +528,7 @@ function Pane.Build(parent, width)
     view.empty:Hide()
 
     view.rows = {}
-    for i = 1, ROWS do view.rows[i] = BuildRow(view.list, i) end
+
 
     return view
 end

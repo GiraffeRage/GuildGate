@@ -14,8 +14,7 @@ local ADDON_NAME, PN = ...
 local Pane = {}
 PN.NeedsPane = Pane
 
-local ROWS = 7
-local ROW_H = 30
+local ROW_H = 44
 
 local function Needs() return PN.Needs end
 
@@ -53,12 +52,10 @@ function Pane.Build(parent)
 
     -- The rows.
     pane.rows = {}
-    for i = 1, ROWS do
-        local row = CreateFrame("Button", nil, card)
+    pane.list, pane.scroll = PN.Skin.ScrollList(card, 30, 10)
+    function pane:BuildRow(i)
+        local row = CreateFrame("Button", nil, self.list)
         row:SetHeight(ROW_H)
-        row:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -28 - (i - 1) * ROW_H)
-        row:SetPoint("RIGHT", card, "RIGHT", -10, 0)
-
         -- Zebra striping, the look this list had before 3.0. The
         -- parchment is the page ground behind these rows now.
         row.bg = row:CreateTexture(nil, "BACKGROUND")
@@ -67,7 +64,7 @@ function Pane.Build(parent)
 
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(22, 22)
-        row.icon:SetPoint("LEFT", row, "LEFT", 4, 0)
+        row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -10)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
         row.title = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -80,18 +77,6 @@ function Pane.Build(parent)
         row.detail:SetJustifyH("LEFT")
         row.detail:SetTextColor(0.65, 0.65, 0.70)
 
-        -- The full detail text, shown only while this row is open. The
-        -- single detail line above is one line and gets cut; a need with
-        -- real notes on it had no way to show them.
-        row.more = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        row.more:SetPoint("TOPLEFT", row.icon, "BOTTOMLEFT", 0, -2)
-        row.more:SetPoint("RIGHT", row, "RIGHT", -28, 0)
-        row.more:SetJustifyH("LEFT")
-        row.more:SetJustifyV("TOP")
-        row.more:SetTextColor(0.82, 0.78, 0.70)
-        row.more:SetWordWrap(true)
-        row.more:Hide()
-
         -- It was already a Button sitting over a list, so it invited a
         -- click and did nothing: no highlight, no handler. The rest of the
         -- addon expands a row on click, so do that here too.
@@ -99,6 +84,7 @@ function Pane.Build(parent)
         row:SetScript("OnClick", function(self)
             if not self.entry then return end
             pane.openID = (pane.openID ~= self.entry.id) and self.entry.id or nil
+            pane.list.focusRow = self
             Pane.Refresh(pane)
         end)
 
@@ -106,13 +92,13 @@ function Pane.Build(parent)
         -- page's rows. Blank when the need carries no details, so a row
         -- never offers to open onto nothing.
         row.arrow = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        row.arrow:SetPoint("RIGHT", row, "RIGHT", -26, 0)
+        row.arrow:SetPoint("TOPRIGHT", row, "TOPRIGHT", -28, -10)
         row.arrow:SetTextColor(unpack(PN.Skin.MUTED))
         row.arrow:SetText("")
 
         row.remove = CreateFrame("Button", nil, row, "UIPanelCloseButton")
         row.remove:SetSize(22, 22)
-        row.remove:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+        row.remove:SetPoint("TOPRIGHT", row, "TOPRIGHT", -2, -6)
         row.remove:SetScript("OnClick", function()
             if row.entry and Needs() then
                 Needs().Remove(row.entry.id)
@@ -153,8 +139,7 @@ function Pane.Build(parent)
     hint:SetText("")
     pane.hint = hint
 
-    -- Kind picker: what the need IS, which decides its icon when it is not
-    -- a real item.
+    -- Keep the request type independent of a manually selected icon.
     pane.kindKey = "other"
 
     local items = {}
@@ -165,9 +150,13 @@ function Pane.Build(parent)
 
     local kind = PN.Skin.Dropdown(pane, 110, items, function(value)
         pane.kindKey = value or "other"
+        pane.RefreshIcon()
     end, "Other")
     kind:SetPoint("LEFT", box, "RIGHT", 8, 0)
     pane.kind = kind
+    local iconButton = PN.ListingIcons.Build(pane, pane, kind, function()
+        return (pane.chosen and pane.chosen.icon) or Needs().IconFor({kind = pane.kindKey})
+    end)
 
     -- What the need actually involves: when, how much, any conditions.
     -- Needs.Add has always accepted this and the row has always drawn it,
@@ -184,7 +173,8 @@ function Pane.Build(parent)
 
     local add = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
     add:SetSize(70, 22)
-    add:SetPoint("LEFT", kind, "RIGHT", 8, 0)
+    add:SetPoint("LEFT", iconButton, "RIGHT", 8, 0)
+    pane.addButton = add
     add:SetText("Add")
     add:SetScript("OnClick", function()
         local text = (box:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -192,30 +182,32 @@ function Pane.Build(parent)
 
         -- If the text names something the client knows, keep its id and icon
         -- so the row shows the real item rather than a generic picture.
-        local itemID, icon
+        local itemID
         if pane.chosen then
-            itemID, icon, text = pane.chosen.itemID, pane.chosen.icon, pane.chosen.name
+            itemID, text = pane.chosen.itemID, pane.chosen.name
         end
         local found = (not itemID) and LookupItems(text) or {}
         for _, hit in ipairs(found) do
             if hit.name:lower() == text:lower() then
-                itemID, icon, text = hit.itemID, hit.icon, hit.name
+                itemID, text = hit.itemID, hit.name
                 break
             end
         end
         if not itemID and #found == 1 then
-            itemID, icon, text = found[1].itemID, found[1].icon, found[1].name
+            itemID, text = found[1].itemID, found[1].name
         end
 
         local detailText = (detailBox:GetText() or "")
             :gsub("^%s+", ""):gsub("%s+$", "")
         if detailText == "" then detailText = nil end
 
-        Needs().Add(text, itemID, itemID and "item" or pane.kindKey,
-                    detailText, icon)
+        local added, why = Needs().Add(text, itemID, itemID and "item" or pane.kindKey,
+                    detailText, pane.iconValue)
+        if not added then PN.Print(why or "Could not post that need.") return end
         box:SetText("")
         detailBox:SetText("")
         pane.chosen = nil
+        pane.ResetIcon()
         if pane.suggest then pane.suggest:Hide() end
         Pane.Refresh(pane)
         if Needs().Broadcast then pcall(Needs().Broadcast) end
@@ -225,7 +217,8 @@ function Pane.Build(parent)
     -- Suggestions as the player types, so a half-remembered name still finds
     -- the item. Click one to fill the box; the Add button does the rest.
     local suggest = CreateFrame("Frame", nil, pane)
-    suggest:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -18)
+    suggest:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 0, 4)
+    suggest:SetFrameStrata("DIALOG")
     suggest:SetSize(260, 1)
     suggest:Hide()
     suggest.bg = suggest:CreateTexture(nil, "BACKGROUND")
@@ -243,12 +236,15 @@ function Pane.Build(parent)
         hit.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         hit.text = hit:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         hit.text:SetPoint("LEFT", hit.icon, "RIGHT", 4, 0)
+        hit.text:SetPoint("RIGHT", hit, "RIGHT", -4, 0)
+        hit.text:SetWordWrap(false)
         hit.text:SetJustifyH("LEFT")
         hit:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         hit:SetScript("OnClick", function(self)
             if self.hit then
                 box:SetText(self.hit.name)
                 pane.chosen = self.hit
+                pane.RefreshIcon()
                 suggest:Hide()
                 box:SetFocus()
             end
@@ -261,6 +257,8 @@ function Pane.Build(parent)
     local function ShowSuggestions()
         local text = box:GetText() or ""
         pane.chosen = nil
+        pane.iconPicker:Hide()
+        pane.RefreshIcon()
         local hits = LookupItems(text)
         local shown = 0
         for i, hit in ipairs(suggest.rows) do
@@ -307,6 +305,7 @@ function Pane.Refresh(pane)
         pane.empty:SetShown(#list == 0)
     end
 
+    for i = #pane.rows + 1, #list do pane:BuildRow(i) end
     local y = 0
     for i, row in ipairs(pane.rows) do
         local entry = list[i]
@@ -314,45 +313,25 @@ function Pane.Refresh(pane)
             row.icon:SetTexture(Needs().IconFor(entry))
             row.title:SetText(entry.title or "")
 
-            local bits = {}
+            PN.Skin.PlaceRow(row, y)
+            local open = entry.id == pane.openID
+            local top = 10 + math.max(14, PN.Skin.RowText(row.title, row, 36, 7, 46, true))
             local left = Needs().ExpiryLabel(entry)
-            if left then bits[#bits + 1] = "|cffffd100" .. left .. "|r" end
-            if entry.details and entry.details ~= "" then
-                bits[#bits + 1] = entry.details
-            end
-            row.detail:SetText(table.concat(bits, "   -   "))
-
-            -- Open rows show the whole detail text; closed ones show the
-            -- single cut line above. A need with no details never opens,
-            -- so it gets no arrow and no extra height.
-            local open = (pane.openID ~= nil and entry.id == pane.openID)
-            local hasMore = (entry.details ~= nil and entry.details ~= "")
-            local grow = 0
-            if open and hasMore then
-                row.more:SetText(entry.details)
-                row.more:Show()
-                grow = (row.more:GetStringHeight() or 12) + 8
-            else
-                row.more:Hide()
-            end
-            if row.arrow then
-                row.arrow:SetText(hasMore and (open and "-" or "+") or "")
-            end
-
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", 10, -28 - y)
-            row:SetPoint("RIGHT", row:GetParent(), "RIGHT", -10, 0)
-            row:SetHeight(ROW_H + grow)
-            y = y + ROW_H + grow
+            local details = entry.details or ""
+            row.detail:SetText((left and ("|cffffd100" .. left .. "|r   ") or "") .. details)
+            local h = math.max(ROW_H, top + PN.Skin.RowText(row.detail, row, 36, top, 46, open) + 8)
+            row.arrow:SetText(details ~= "" and (open and "-" or "+") or "")
+            row:SetHeight(h)
+            y = y + h + 4
 
             row.entry = entry
             row:Show()
         else
             row.entry = nil
-            row.more:Hide()
             row:Hide()
         end
     end
+    pane.list:Finish(y)
 end
 
 return Pane

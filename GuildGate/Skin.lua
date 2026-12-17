@@ -262,17 +262,19 @@ function Skin.SettingsCog(parent, x, y)
     -- corner: templates place their close button differently, and a fixed
     -- corner offset would land on top of it on some of them.
     if parent.skinClose then
-        cog:SetPoint("RIGHT", parent.skinClose, "LEFT", x or 2, y or 0)
+        cog:SetPoint("RIGHT", parent.skinClose, "LEFT", x or -2, y or 0)
     else
         cog:SetPoint("TOPRIGHT", parent, "TOPRIGHT", x or -28, y or -8)
     end
-    cog.art = cog:CreateTexture(nil, "ARTWORK")
+    -- The portrait template paints its title bar above ordinary children.
+    -- Put the gear above that bar alongside Close. The workshop atlas can
+    -- report success yet leave a blank square on Forever.
+    local closeLevel = parent.skinClose and parent.skinClose:GetFrameLevel() or 0
+    cog:SetFrameLevel(math.max(parent:GetFrameLevel()+8, closeLevel+1))
+    cog.art = cog:CreateTexture(nil, "OVERLAY")
     cog.art:SetAllPoints()
-    if not Skin.TryAtlas(cog.art, "Warfronts-BaseMapIcons-Empty-Workshop", false) then
-        cog.art:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
-        -- Interface icons bake a border into the outer edge of the image.
-        cog.art:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    end
+    cog.art:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    cog.art:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     cog:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
     cog:SetScript("OnClick", function()
         if PN.Options and PN.Options.Toggle then PN.Options.Toggle() end
@@ -765,6 +767,8 @@ local function DropText(dd, text)
     end
 end
 
+Skin.DropText = DropText
+
 function Skin.Dropdown(parent, width, items, onPick, defaultText)
     local dd
     local ok, created = pcall(CreateFrame, "DropdownButton", nil, parent,
@@ -852,6 +856,68 @@ end
 --- should leave at least this much clear of whatever is beside it.
 Skin.SCROLL_GUTTER = 18
 
+function Skin.GoldBar(scroll, list)
+    local parent = scroll:GetParent()
+    -- A native slider handles dragging. Keep the hit area wider than the art.
+    local bar = CreateFrame("Slider", nil, parent)
+    scroll.goldBar = bar
+    bar:SetOrientation("VERTICAL")
+    bar:SetWidth(14)
+    bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 1, 0)
+    bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 1, 0)
+    bar:SetValueStep(1)
+    bar:EnableMouse(true)
+    local rim = bar:CreateTexture(nil, "BACKGROUND")
+    rim:SetPoint("TOPLEFT", bar, "TOPLEFT", 4, 0)
+    rim:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -4, 0)
+    rim:SetColorTexture(0.41, 0.34, 0.24)
+    local track = bar:CreateTexture(nil, "BORDER")
+    track:SetPoint("TOPLEFT", rim, "TOPLEFT", 0.6, -0.6)
+    track:SetPoint("BOTTOMRIGHT", rim, "BOTTOMRIGHT", -0.6, 0.6)
+    track:SetColorTexture(0.08, 0.07, 0.07)
+    local thumb = bar:CreateTexture(nil, "ARTWORK")
+    thumb:SetSize(5, 16)
+    thumb:SetColorTexture(0.77, 0.60, 0.34)
+    bar:SetThumbTexture(thumb)
+    bar:SetScript("OnEnter", function() thumb:SetColorTexture(1, 0.82, 0.43) end)
+    bar:SetScript("OnLeave", function() thumb:SetColorTexture(0.77, 0.60, 0.34) end)
+    bar:Hide()
+
+    local updating, maximum = false, 0
+    local function SyncBar()
+        if updating then return end
+        updating = true
+        local visible, full = scroll:GetHeight(), list:GetHeight()
+        maximum = math.max(0, full - visible)
+        local offset = math.max(0, math.min(scroll:GetVerticalScroll(), maximum))
+        if scroll:GetVerticalScroll() ~= offset then scroll:SetVerticalScroll(offset) end
+        bar:SetShown(maximum > 0 and visible > 0)
+        if bar:IsShown() then
+            thumb:SetHeight(math.min(visible, math.max(12, visible * visible / full)))
+            bar:SetMinMaxValues(0, maximum)
+            bar:SetValue(offset)
+        end
+        updating = false
+    end
+    bar:SetScript("OnValueChanged", function(_, value)
+        if not updating then scroll:SetVerticalScroll(value) end
+    end)
+    local function Wheel(_, delta)
+        scroll:SetVerticalScroll(math.max(0,
+            math.min(maximum, scroll:GetVerticalScroll() - delta * 48)))
+        SyncBar()
+    end
+    for _, target in ipairs({scroll, bar}) do
+        target:EnableMouseWheel(true)
+        target:SetScript("OnMouseWheel", Wheel)
+    end
+    scroll:SetScript("OnVerticalScroll", SyncBar)
+    scroll:SetScript("OnScrollRangeChanged", SyncBar)
+    scroll:SetScript("OnShow", SyncBar)
+    scroll.SyncGoldBar = SyncBar
+    return SyncBar
+end
+
 function Skin.DetailBox(parent, placeholder, height)
     height = tonumber(height) or 72
 
@@ -867,37 +933,13 @@ function Skin.DetailBox(parent, placeholder, height)
         well:SetBackdropBorderColor(unpack(Skin.CARD_EDGE))
     end
 
-    local scroll = CreateFrame("ScrollFrame", nil, well, "UIPanelScrollFrameTemplate")
+    local scroll = CreateFrame("ScrollFrame", nil, well)
     scroll:SetPoint("TOPLEFT", well, "TOPLEFT", 6, -6)
     scroll:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -6, 6)
 
     -- Put the scroll bar OUTSIDE the writing area.
     --
-    -- UIPanelScrollFrameTemplate parents its bar to the scroll frame and
-    -- anchors it just inside the right edge, so it sits on top of the text
-    -- you are writing. Re-anchoring it to the well's right-hand GUTTER (see
-    -- SCROLL_GUTTER, which the well reserves beyond the text area) moves it
-    -- clear of the words without shrinking the space to write in.
-    --
-    -- The bar's own name is build-dependent, so it is found rather than
-    -- assumed, and every step is guarded: a build that lays this template
-    -- out differently keeps the default bar rather than a broken one.
-    local bar = scroll.ScrollBar
-        or (scroll:GetName() and _G[scroll:GetName() .. "ScrollBar"])
-    if bar and bar.ClearAllPoints then
-        bar:ClearAllPoints()
-        bar:SetPoint("TOPLEFT", well, "TOPRIGHT", 2, -14)
-        bar:SetPoint("BOTTOMLEFT", well, "BOTTOMRIGHT", 2, 14)
-        -- The up/down buttons eat most of a short bar and are not worth
-        -- the room; dragging and the mouse wheel both still work.
-        for _, which in ipairs({ "ScrollUpButton", "ScrollDownButton" }) do
-            local b = bar[which] or (bar.GetName and bar:GetName()
-                and _G[bar:GetName() .. which])
-            if b and b.Hide then b:Hide(); b:SetHeight(1) end
-        end
-    end
-    well.scrollBar = bar
-
+    -- Leave the reserved gutter free for the shared slider.
     local box = CreateFrame("EditBox", nil, scroll)
     box:SetMultiLine(true)
     box:SetAutoFocus(false)
@@ -908,6 +950,16 @@ function Skin.DetailBox(parent, placeholder, height)
     box:SetWidth(1)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     scroll:SetScrollChild(box)
+    Skin.GoldBar(scroll, box)
+    well.scrollBar = scroll.goldBar
+    box:SetScript("OnCursorChanged", function(_, _, y, _, h)
+        local pos = scroll:GetVerticalScroll()
+        local offset = math.max(0, -y)
+        if offset < pos then scroll:SetVerticalScroll(offset)
+        elseif offset + h > pos + scroll:GetHeight() then
+            scroll:SetVerticalScroll(math.max(0, offset + h - scroll:GetHeight()))
+        end
+    end)
 
     local function FitWidth()
         local w = scroll:GetWidth()
@@ -934,7 +986,10 @@ function Skin.DetailBox(parent, placeholder, height)
     UpdateHint()
 
     -- Clicking anywhere in the well starts typing, not just the text itself.
+    well:EnableMouse(true)
     well:SetScript("OnMouseDown", function() box:SetFocus() end)
+    scroll:EnableMouse(true)
+    scroll:SetScript("OnMouseDown", function() box:SetFocus() end)
 
     -- Returns BOTH: the caller positions and shows the well, and reads and
     -- writes text through the box. box.well is kept so a caller holding only
@@ -951,6 +1006,9 @@ function Skin.SearchBox(parent, placeholder)
 
     local hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     hint:SetPoint("LEFT", box, "LEFT", 4, 0)
+    hint:SetPoint("RIGHT", box, "RIGHT", -4, 0)
+    hint:SetJustifyH("LEFT")
+    hint:SetWordWrap(false)
     hint:SetText(placeholder or "")
     box.hint = hint
 
@@ -964,6 +1022,57 @@ function Skin.SearchBox(parent, placeholder)
     UpdateHint()
 
     return box
+end
+
+-- A clipped list with expandable rows. Set the child width before measuring
+-- wrapped labels. Reveal the row only on a click, never during passive sync.
+function Skin.ScrollList(parent, top, bottom, left, right)
+    local scroll = CreateFrame("ScrollFrame", nil, parent)
+    scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", left or 10, -top)
+    scroll:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -(right or 28), bottom)
+    local list = CreateFrame("Frame", nil, scroll)
+    list:SetSize(math.max(1, scroll:GetWidth()), 1)
+    scroll:SetScrollChild(list)
+
+    local SyncBar = Skin.GoldBar(scroll, list)
+    scroll:HookScript("OnSizeChanged", function(_, width)
+        if width > 0 then list:SetWidth(width) end
+        SyncBar()
+    end)
+    function list:Finish(height)
+        self:SetHeight(math.max(1, height))
+        local visible = scroll:GetHeight()
+        local offset = scroll:GetVerticalScroll()
+        if self.focusRow and self.focusRow:IsShown() then
+            local topY = self.focusRow.listY or 0
+            local endY = topY + self.focusRow:GetHeight()
+            offset = math.min(topY, math.max(offset, endY - visible))
+        end
+        self.focusRow = nil
+        scroll:SetVerticalScroll(math.max(0, math.min(offset, height - visible)))
+        SyncBar()
+    end
+    return list, scroll
+end
+
+function Skin.PlaceRow(row, y)
+    row.listY = y
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", 0, -y)
+    row:SetPoint("TOPRIGHT", row:GetParent(), "TOPRIGHT", 0, -y)
+    row:Show()
+end
+
+-- Constrain both edges on the same baseline. A RIGHT anchor paired
+-- with TOPLEFT can stretch the text vertically as its parent grows.
+function Skin.RowText(label, row, left, top, right, wrap)
+    label:ClearAllPoints()
+    label:SetPoint("TOPLEFT", row, "TOPLEFT", left, -top)
+    label:SetPoint("TOPRIGHT", row, "TOPRIGHT", -right, -top)
+    label:SetJustifyV("TOP")
+    label:SetWordWrap(wrap)
+    if label.SetNonSpaceWrap then label:SetNonSpaceWrap(wrap) end
+    return math.max(1, math.ceil(label:GetStringHeight() or 0))
 end
 
 return Skin

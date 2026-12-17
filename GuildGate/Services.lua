@@ -317,7 +317,8 @@ function Services.Search(query)
     local out = {}
 
     local function consider(entry, author)
-        local hay = (entry.title or ""):lower()
+        local hay = table.concat({entry.title or "", author or "", entry.details or "",
+            entry.acquire or "", entry.price or ""}, " "):lower()
         local matched = (needle == "") or hay:find(needle, 1, true) ~= nil
         if not matched then
             for _, word in ipairs(entry.keywords or {}) do
@@ -357,9 +358,7 @@ end
 -- Sharing
 -- ---------------------------------------------------------------------------
 
-local function Esc(text)
-    return tostring(text or ""):gsub("\\", "\\\\"):gsub("|", "\\p"):gsub("\t", "\\t"):gsub("~", "\\~")
-end
+local Esc = PN.Sync.Esc
 
 function Services.Broadcast()
     if not Settings().servicesSync then return end
@@ -373,6 +372,8 @@ function Services.Broadcast()
             tostring(entry.itemID or ""),
             Esc(entry.acquire or ""),
             Esc(entry.details or ""),
+            tostring(entry.ts or time()),
+            Esc(entry.icon or ""),
         }, "~")
         -- Sync handles chunking and the header.
         PN.Sync.SendServices(body)
@@ -460,7 +461,8 @@ function Services.OnReceive(sender, body, Unesc)
         details = detailsText,
         keywords = words,
         itemID = tonumber(itemID),
-        ts = time(),
+        ts = math.min(tonumber(f[7]) or time(), time()),
+        icon = f[8] and Clean(Unesc(f[8]), 128) or nil,
     }
 end
 
@@ -596,67 +598,7 @@ function Services.BuildPane(parent)
     pane.priceValue = PRICE_KINDS[1]
 
     -- Icon choice: a button showing the current icon, opening a small grid.
-    local iconButton = CreateFrame("Button", nil, addCard)
-    iconButton:SetSize(22, 22)
-    iconButton:SetPoint("LEFT", priceDrop, "RIGHT", 8, 0)
-    iconButton.texture = iconButton:CreateTexture(nil, "ARTWORK")
-    iconButton.texture:SetAllPoints()
-    iconButton.texture:SetTexture(SERVICE_ICONS[1].path)
-    iconButton.texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    local iconEdge = iconButton:CreateTexture(nil, "BACKGROUND")
-    iconEdge:SetPoint("TOPLEFT", -1, 1)
-    iconEdge:SetPoint("BOTTOMRIGHT", 1, -1)
-    iconEdge:SetColorTexture(0, 0, 0, 0.8)
-    iconButton:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    pane.iconButton = iconButton
-    pane.iconValue = SERVICE_ICONS[1].path
-
-    -- The grid itself, built once and toggled.
-    local picker = CreateFrame("Frame", nil, addCard, "BackdropTemplate")
-    local COLS, CELL = 6, 26
-    picker:SetSize(COLS * CELL + 8, math.ceil(#SERVICE_ICONS / COLS) * CELL + 8)
-    picker:SetPoint("TOPLEFT", iconButton, "BOTTOMLEFT", 0, -4)
-    picker:SetFrameStrata("DIALOG")
-    if picker.SetBackdrop then
-        picker:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Buttons\\WHITE8X8",
-            edgeSize = 1,
-        })
-        picker:SetBackdropColor(0.07, 0.06, 0.05, 0.98)
-        picker:SetBackdropBorderColor(unpack(PN.Skin.CARD_EDGE))
-    end
-    picker:Hide()
-    for i, entry in ipairs(SERVICE_ICONS) do
-        local cell = CreateFrame("Button", nil, picker)
-        cell:SetSize(CELL - 4, CELL - 4)
-        local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
-        cell:SetPoint("TOPLEFT", picker, "TOPLEFT", 4 + col * CELL, -(4 + row * CELL))
-        local tex = cell:CreateTexture(nil, "ARTWORK")
-        tex:SetAllPoints()
-        tex:SetTexture(entry.path)
-        tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        cell:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-        cell:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(entry.label)
-            GameTooltip:Show()
-        end)
-        cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        cell:SetScript("OnClick", function()
-            pane.iconValue = entry.path
-            iconButton.texture:SetTexture(entry.path)
-            picker:Hide()
-        end)
-    end
-    iconButton:SetScript("OnClick", function() picker:SetShown(not picker:IsShown()) end)
-    iconButton:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Choose an icon for this listing")
-        GameTooltip:Show()
-    end)
-    iconButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    pane.iconPicker = picker
+    local iconButton = PN.ListingIcons.Build(pane, addCard, priceDrop)
 
     -- Optional detail line, so a listing can say more than its name.
     -- How to acquire. The listing says what it costs; this says what the
@@ -704,9 +646,10 @@ function Services.BuildPane(parent)
         end
         titleBox:SetText("")
         detailBox:SetText("")
-        picker:Hide()
+        pane.iconPicker:Hide()
         Services.Refresh(pane)
         Services.Broadcast()
+        if PN.GuildTab then PN.GuildTab.Fill() end
     end)
     detailBox:SetScript("OnEnterPressed", function() addButton:Click() end)
     titleBox:SetScript("OnEnterPressed", function() addButton:Click() end)
@@ -807,7 +750,7 @@ function Services.Refresh(pane)
 
         -- The chosen icon, where the row has somewhere to put it.
         if row.icon then
-            row.icon:SetTexture(entry.icon or SERVICE_ICONS[#SERVICE_ICONS].path)
+            row.icon:SetTexture(entry.icon or icon)
             row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             row.icon:Show()
         end
@@ -815,6 +758,7 @@ function Services.Refresh(pane)
         row.remove:SetScript("OnClick", function()
             Services.Remove(entry.id)
             Services.Refresh(pane)
+            if PN.GuildTab then PN.GuildTab.Fill() end
         end)
 
         -- Mats, each tickable, so only what you actually want supplied is asked for.
@@ -834,7 +778,10 @@ function Services.Refresh(pane)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
         row:Show()
-        y = y + 46
+        local top = 10 + math.max(14, PN.Skin.RowText(row.title, row, 34, 6, 26, true))
+        local height = math.max(44, top + PN.Skin.RowText(row.detail, row, 34, top, 26, true) + 9)
+        row:SetHeight(height)
+        y = y + height + 4
     end
 
     if #list == 0 then
