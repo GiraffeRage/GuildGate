@@ -88,7 +88,8 @@ local DEFAULTS = {
     guildWindowTab = true,   -- our tab on the guild window
     guildSync = true,              -- share my tags with the guild
     guildSyncReceive = true,       -- let guild tags update my view
-    importGrudgekeeper = false,    -- pull in Grudgekeeper's notes and tags
+    autoGrudgekeeper = true,      -- automatic, local, read-only imports
+    importGrudgekeeper = false,  -- optional outbound integration
 
     -- Notes window geometry (remembered between sessions)
     windowX = nil,

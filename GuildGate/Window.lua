@@ -141,10 +141,7 @@ end
 -- Note tab
 -- ---------------------------------------------------------------------------
 
-local function BuildNotePane(parent)
-    local pane = CreateFrame("Frame", nil, parent)
-    pane:SetAllPoints()
-
+local function BuildHeader(pane)
     -- Card 1: who they are. Portrait, name, and what we know about them.
     local who = Skin.Card(pane, MARK_GUILD)
     who:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
@@ -232,6 +229,14 @@ local function BuildNotePane(parent)
     -- Two lines now: the details run, then "last seen in ..." under it.
     pane.sub:SetJustifyV("TOP")
     pane.sub:SetWordWrap(true)
+
+end
+
+local function BuildNotePane(parent)
+    local pane = CreateFrame("Frame",nil,parent)
+    pane:SetAllPoints()
+    BuildHeader(pane)
+    local who=pane.whoCard
 
     -- Card 2: tags, and the boxes for adding them.
     local tagCard = Skin.Card(pane, MARK_TAGS)
@@ -556,69 +561,20 @@ local function RecordMyself()
     rec.lastSeen = time()
 end
 
+local function RefreshHeader(pane)
+    if not current.name then return end
+    local profile=PN.Profiles.Get(current.name)
+    pane.header:SetText(current.name)
+    pane.portrait:Update(profile)
+    pane.sub:SetText(PN.Profiles.Describe(profile,current.hostile or profile.faction=="hostile"))
+    pane.whoCard:SetHeight(math.max(76, 41 + math.ceil(pane.sub:GetStringHeight())))
+    Window.RefreshTracking()
+end
+
 local function RefreshNotePane(pane)
     if not current.name then return end
-
-    local rec = PN.Data.Get(current.name, current.realm)
-    local display = current.name
-    if current.realm and current.realm ~= (GetRealmName and GetRealmName()) then
-        display = display .. "-" .. current.realm
-    end
-    pane.header:SetText(display)
-
-    local bits = {}
-    local zoneLine = nil
-    if rec then
-        if rec.level and rec.level > 0 then bits[#bits + 1] = "Level " .. rec.level end
-        if rec.class then bits[#bits + 1] = rec.class end
-        if rec.race then bits[#bits + 1] = rec.race end
-        -- Light blue, so the guild reads as a separate fact from the
-        -- class and race beside it rather than more of the same line.
-        if rec.guild and rec.guild ~= "" then
-            bits[#bits + 1] = "|cff8ec6ff<" .. rec.guild .. ">|r"
-        end
-        -- Zone goes on its OWN line below, not in the dash-joined run:
-        -- it is the longest fact here and a zone name pushed the whole
-        -- line past the card.
-        if rec.zone and rec.zone ~= "" then zoneLine = "last seen in " .. rec.zone end
-    end
-    if current.hostile then table.insert(bits, 1, "|cffff4040Enemy|r") end
-    local function WithZone(text)
-        if zoneLine and zoneLine ~= "" then
-            return (text ~= "" and (text .. "\n") or "") .. zoneLine
-        end
-        return text
-    end
-    local line = WithZone(#bits > 0 and table.concat(bits, "  -  ") or "")
-    pane.sub:SetText(line ~= "" and line or "Nothing recorded about them yet.")
-
-    if pane.portrait then
-        local who = PN.Portrait.Resolve(current.name, current.realm, rec)
-        pane.portrait:Update(who)
-        -- The live reading may have filled in details the record lacked.
-        if who and (who.class or who.race) then
-            local extra = {}
-            if rec and rec.level and rec.level > 0 then extra[#extra+1] = "Level " .. rec.level end
-            if who.class then extra[#extra+1] = who.class end
-            if who.race then extra[#extra+1] = who.race end
-            if rec and rec.guild and rec.guild ~= "" then
-                extra[#extra+1] = "|cff8ec6ff<" .. rec.guild .. ">|r"
-            end
-            if rec and rec.zone and rec.zone ~= "" then
-                zoneLine = "last seen in " .. rec.zone
-            end
-            if current.hostile then table.insert(extra, 1, "|cffff4040Enemy|r") end
-            if #extra > 0 then
-                pane.sub:SetText(WithZone(table.concat(extra, "  -  ")))
-            end
-        end
-    end
-
-    -- The eye reflects whoever this pane is now showing.
-    if Window.RefreshTracking then pcall(Window.RefreshTracking) end
+    RefreshHeader(pane)
     Window.RefreshRemove()
-
-    pane.whoCard:SetHeight(math.max(76, 41 + math.ceil(pane.sub:GetStringHeight())))
     -- A side-tab change is not a request to discard an unsaved draft.
     local key = PN.Data.Key(current.name, current.realm)
     if pane.loadedKey ~= key then
@@ -647,8 +603,10 @@ local function BuildGuildPane(parent)
     local pane = CreateFrame("Frame", nil, parent)
     pane:SetAllPoints()
 
+    BuildHeader(pane)
     local card = Skin.Card(pane, MARK_GUILD)
-    card:SetAllPoints()
+    card:SetPoint("TOPLEFT",pane.whoCard,"BOTTOMLEFT",0,-8)
+    card:SetPoint("BOTTOMRIGHT",pane,"BOTTOMRIGHT",0,0)
     pane.card = card
     Skin.CardTitle(card, "Guild notes")
 
@@ -670,6 +628,7 @@ local function BuildGuildPane(parent)
 end
 
 local function RefreshGuildPane(pane)
+    RefreshHeader(pane)
     for _, row in ipairs(pane.rows) do row:Hide() end
 
     local entries = PN.Sync and PN.Sync.GuildNotesFor(current.name, current.realm) or {}
@@ -816,6 +775,23 @@ function Window.__Eye()
     return nil
 end
 
+function Window.RefreshProfile(imported)
+    if not frame or not frame:IsShown() or not current.name then return end
+    if frame.activeTab~=TAB_NOTE and frame.activeTab~=TAB_GUILD then return end
+    local pane=panes[TAB_NOTE]
+    if imported then
+        -- Update a clean editor without replacing text being typed.
+        if pane.loadedKey==PN.Data.Key(current.name) and pane.scroll.edit:GetText()==pane.savedText then
+            local fresh=PN.Data.GetNote(current.name,current.realm)
+            if fresh~=pane.savedText then pane.savedText=fresh;pane.scroll.edit:SetText(fresh) end
+        end
+        if not frame.removeTarget then Window.RefreshRemove() end
+        if frame.activeTab==TAB_GUILD then RefreshGuildPane(panes[TAB_GUILD]) return end
+        RefreshTagStrip(pane)
+    end
+    RefreshHeader(panes[frame.activeTab])
+end
+
 function Window.RefreshGuild()
     if panes and panes[TAB_GUILD] then
         RefreshGuildPane(panes[TAB_GUILD])
@@ -851,6 +827,7 @@ function Window.NoteChanged(key,reset,keepDraft)
         RefreshNotePane(pane)
         if draft then pane.scroll.edit:SetText(draft) end
     elseif frame.activeTab==TAB_NOTE then
+        RefreshHeader(pane)
         RefreshTagStrip(pane)
         Window.RefreshTagChoices(pane)
     end
@@ -1208,20 +1185,7 @@ function Window.OpenForPlayer(name, realm, hostile, focus)
     Build()
     current.name, current.realm, current.hostile = name, realm, hostile and true or false
 
-    -- Read their race and class NOW, while they are still targeted or
-    -- moused over. By the time a note is saved the unit is often gone, and
-    -- the portrait would fall back to a question mark for good.
-    if PN.Portrait and PN.Portrait.FindUnit and PN.Portrait.ReadUnit then
-        local okUnit, unit = pcall(PN.Portrait.FindUnit, name, realm)
-        if okUnit and unit then
-            local okRead, live = pcall(PN.Portrait.ReadUnit, unit)
-            if okRead and type(live) == "table" and PN.Data then
-                if PN.Data.RememberAppearance then
-                    pcall(PN.Data.RememberAppearance, name, realm, live)
-                end
-            end
-        end
-    end
+    pcall(PN.Portrait.Capture,name,realm)
 
     -- Services is only for your own portrait. Compare keys, not raw names:
     -- the name may carry a realm suffix, and it may contain a hyphen.

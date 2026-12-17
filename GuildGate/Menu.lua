@@ -194,9 +194,8 @@ local function BuildMenu(root, ctx, hostile)
         local info = PN.Portrait.ReadUnit(unit) or {}
         local ok, level = pcall(UnitLevel, unit); if ok then info.level = level end
         local okG, guild = pcall(GetGuildInfo, unit); if okG then info.guild = guild end
-        info.zone = GetRealZoneText and GetRealZoneText() or nil
         info.faction = resolvedHostile and "hostile" or "friendly"
-        PN.Data.RecordSighting(name, realm, info)
+        PN.Data.RememberAppearance(name, realm, info)
     end
 
     root:CreateDivider()

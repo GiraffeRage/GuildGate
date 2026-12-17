@@ -398,7 +398,10 @@ function RefreshResults()
             found = kept
         end
 
-        for i, rec in ipairs(found) do
+        for i, result in ipairs(found) do
+            local rec = PN.Profiles.Get(result.name)
+            rec.name,rec.realm,rec._match=result.name,result.realm,result._match
+            rec.sharedOnly=result.sharedOnly
             local row = BuildRow(i)
             PN.Skin.PlaceRow(row, y)
             local r, g, b = ClassColor(rec.classFile)

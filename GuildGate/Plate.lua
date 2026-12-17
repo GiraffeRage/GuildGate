@@ -789,6 +789,7 @@ local function EnsureShitList()
         end
         local name = PN.Data.UnitFullName("target")
         if type(name) ~= "string" or name == "" then return end
+        pcall(PN.Portrait.Capture,name,nil)
         Plate.AddToShitList(name)
         Plate.RefreshMarker()
     end)
@@ -1063,14 +1064,15 @@ local function LearnUnit(unit)
     local name = PN.Data.UnitFullName(unit)
     local okName, realm = name ~= nil, nil
     if not okName or type(name) ~= "string" or name == "" then return end
-    -- RecordSighting ignores players we have written nothing about.
-    if not PN.Data.Get(name, realm) then return end
-
-    local info = PN.Portrait.ReadUnit(unit) or {}
-    local okLevel, level = pcall(UnitLevel, unit); if okLevel then info.level = level end
-    local okGuild, guild = pcall(GetGuildInfo, unit); if okGuild then info.guild = guild end
-    info.zone = GetRealZoneText and GetRealZoneText() or nil
-    PN.Data.RecordSighting(name, realm, info)
+    local key=PN.Data.Key(name)
+    if not PN.Data.Get(key) and not PN.Sync.GuildStore()[key] then return end
+    local info=PN.Portrait.ReadUnit(unit)
+    if info then
+        PN.Data.RememberAppearance(name,realm,info)
+        if PN.Window and PN.Window.CurrentPlayer() and PN.Data.Key(PN.Window.CurrentPlayer())==key then
+            PN.Window.RefreshProfile()
+        end
+    end
 end
 
 local function MaybeAlert(unit)

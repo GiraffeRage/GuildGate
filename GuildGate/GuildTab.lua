@@ -548,18 +548,11 @@ function AllNoted()
                     local who = entry.name
                     if type(who) == "string" and who ~= "" and not PN.Data.IsEmpty(entry) and not seen[who:lower()] then
                         seen[who:lower()] = true
-                        -- A guildmate's note carries no class, but we may
-                        -- have met the player ourselves, so check our own
-                        -- record before giving up on colouring the name.
-                        local ownRec = PN.Data.Get and PN.Data.Get(who, nil)
                         out[#out + 1] = {
                             name = who,
                             note = entry.note,
                             tags = entry.tags or {},
                             author = entry.author,
-                            classFile = ownRec and ownRec.classFile or nil,
-                            level = ownRec and ownRec.level or nil,
-                            zone = ownRec and ownRec.zone or nil,
                             when = entry.ts or 0,
                             mine = false,
                         }
@@ -569,6 +562,11 @@ function AllNoted()
         end
     end
 
+    for _,entry in ipairs(out) do
+        local p=PN.Profiles.Get(entry.name)
+        entry.class,entry.classFile,entry.level=p.class,p.classFile,p.level
+        entry.zone,entry.guild=p.zone,p.guild
+    end
     table.sort(out, function(a, b) return (a.when or 0) > (b.when or 0) end)
     return out
 end
@@ -678,6 +676,7 @@ function BuildNoteRow(parent, index)
         if self.Tint then self:Tint(true) end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine(e.name or "")
+        GameTooltip:AddLine(PN.Profiles.Describe(PN.Profiles.Get(e.name)),1,1,1,true)
         if e.note and e.note ~= "" then
             GameTooltip:AddLine(e.note, 1, 1, 1, true)
         end

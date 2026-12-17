@@ -635,17 +635,15 @@ function Data.RecordSighting(name, realm, info)
     -- Only remember people we have actually written something about.
     if not rec then return end
     info = info or {}
-    rec.lastSeen = time()
-    if info.level and info.level > 0 then rec.level = info.level end
-    if info.class then rec.class = info.class end
-    if info.classFile then rec.classFile = info.classFile end
-    if info.race then rec.race = info.race end
-    -- raceFile and sex drive the portrait; see Portrait.lua.
-    if info.raceFile then rec.raceFile = info.raceFile end
-    if info.sex then rec.sex = info.sex end
-    if info.faction then rec.faction = info.faction end
-    if info.guild then rec.guild = info.guild end
-    if info.zone then rec.zone = info.zone end
+    info.lastSeen=info.lastSeen or time()
+    -- A fresh live sighting wins ties within the same second.
+    for _,field in ipairs({"level","class","classFile","race","raceFile","sex","faction","guild","zone"}) do
+        if info[field] and info[field]~="" and (field~="level" or info.level>0) then
+            rec[field], rec[field.."At"] = info[field],info.lastSeen
+        end
+    end
+    rec.lastSeen=info.lastSeen
+    PN.Profiles.Send(rec,true)
 end
 
 --- Appearance learned about somebody we have NOT written anything about yet.
@@ -656,6 +654,7 @@ end
 --- then saved a note, because the record was created afterwards and empty.
 --- So park it here, and fold it in the moment a record does appear.
 local pending = {}
+function Data.PendingAppearance(key) return pending[key] end
 
 function Data.RememberAppearance(name, realm, info)
     local key = Data.Key(name, realm)
@@ -669,7 +668,19 @@ function Data.RememberAppearance(name, realm, info)
         return
     end
 
+    -- A guild-only player has no personal record. Keep our sighting with
+    -- the contribution, so it disappears with the final shared entry.
+    local by = PN.Sync.GuildStore()[key]
+    if by then
+        for _,entry in pairs(by) do
+            if not Data.IsEmpty(entry) then
+                entry.localProfile=entry.localProfile or {}
+                PN.Profiles.Merge(entry.localProfile,info)
+            end
+        end
+    end
     local slot = pending[key] or {}
+    slot.lastSeen=info.lastSeen or time()
     for _, field in ipairs({ "race", "raceFile", "sex", "class", "classFile",
                              "level", "faction", "guild", "zone" }) do
         if info[field] ~= nil then slot[field] = info[field] end

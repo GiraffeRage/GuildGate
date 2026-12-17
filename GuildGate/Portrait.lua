@@ -26,6 +26,10 @@ local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 -- its own way: Scourge is "undead", and Skyborne alone carries a -c60 suffix.
 local RACE_ATLAS = { Scourge = "undead" }
 local RACE_SUFFIX = { Skyborne = "-c60" }
+-- The built-in character creation sheet is also available on clients
+-- without the modern atlas. Each row spans eight faces.
+local tiles = { Human=0, Dwarf=1, Gnome=2, NightElf=3, Draenei=4, Worgen=5, Pandaren=6,
+                Tauren=8, Scourge=9, Troll=10, Orc=11, BloodElf=12, Goblin=13 }
 
 --- Point a texture at the best face we have.
 --- info = { raceFile, sex, classFile }. Returns "race", "class" or "none".
@@ -43,14 +47,22 @@ function Portrait.Set(texture, info)
         local known = not (C_Texture and C_Texture.GetAtlasInfo)
             or C_Texture.GetAtlasInfo(atlas)
         if known and pcall(texture.SetAtlas, texture, atlas) then
-            texture:SetTexCoord(0, 1, 0, 1)
+            -- SetAtlas already selected the correct rectangle on the sheet.
             return "race"
         end
     end
 
+    if tiles[raceFile] and (sex==2 or sex==3) then
+        local n=tiles[raceFile]+(sex==3 and 16 or 0)
+        local x,y=n%8,math.floor(n/8)
+        texture:SetTexture("Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Races")
+        texture:SetTexCoord((x+0.08)/8,(x+0.92)/8,(y+0.08)/4,(y+0.92)/4)
+        return "race"
+    end
+
     local coords = info.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[info.classFile]
     if coords then
-        -- CLASS_ICONS is a 3x3 sheet of every class, so this needs the crop.
+        -- CLASS_ICONS is a sheet of class icons, so this needs the crop.
         -- A mask texture added with AddMaskTexture composes with SetTexCoord
         -- rather than replacing it, so both work together here.
         texture:SetTexture(CLASS_ICONS)
@@ -76,6 +88,16 @@ function Portrait.ReadUnit(unit)
     if okSex then info.sex = sex end
     local okClass, class, classFile = pcall(UnitClass, unit)
     if okClass then info.class, info.classFile = class, classFile end
+    local okLevel, level = pcall(UnitLevel,unit)
+    if okLevel and type(level)=="number" and level>0 then info.level=level end
+    local okGuild, guild = pcall(GetGuildInfo,unit)
+    if okGuild and type(guild)=="string" and guild~="" then info.guild=guild end
+    local nearby = unit=="player" or unit=="target" or unit=="mouseover" or unit:match("^nameplate")
+    local okVisible,visible=pcall(UnitIsVisible,unit)
+    if (okVisible and visible or not okVisible and nearby) and GetRealZoneText then
+        info.zone=GetRealZoneText()
+    end
+    info.lastSeen=time()
     return info
 end
 
@@ -85,17 +107,10 @@ end
 --- the target, in the party or nearby, the game can still tell us about them.
 function Portrait.FindUnit(name, realm)
     if type(name) ~= "string" then return nil end
-    local want = name:lower()
-
+    local want = PN.Data.Key(name,realm)
     local function Matches(unit)
-        local ok, n, r = pcall(UnitName, unit)
-        if not ok or type(n) ~= "string" then return false end
-        if n:lower() ~= want then return false end
-        -- Only insist on the realm when both sides name one.
-        if realm and realm ~= "" and r and r ~= "" and r:lower() ~= realm:lower() then
-            return false
-        end
-        return true
+        local ok, full = pcall(PN.Data.UnitFullName,unit)
+        return ok and full and PN.Data.Key(full)==want
     end
 
     local candidates = { "target", "mouseover", "focus", "player" }
@@ -109,42 +124,15 @@ function Portrait.FindUnit(name, realm)
     return nil
 end
 
---- What we know about a player, preferring a live unit over the stored
---- record, and filling the record back in when the live view knows more.
-function Portrait.Resolve(name, realm, rec)
-    local info = {
-        race = rec and rec.race, raceFile = rec and rec.raceFile,
-        sex = rec and rec.sex, class = rec and rec.class,
-        classFile = rec and rec.classFile,
-    }
+--- Capture while the unit is visible. A pending sighting can supply the first tag.
+function Portrait.Capture(name,realm)
+    local unit=Portrait.FindUnit(name,realm)
+    local info=unit and Portrait.ReadUnit(unit)
+    if info then PN.Data.RememberAppearance(name,realm,info) end
+end
 
-    -- Only go looking when something is actually missing.
-    if info.raceFile and info.sex and info.classFile then return info end
-
-    local unit = Portrait.FindUnit(name, realm)
-    if not unit then return info end
-
-    local live = Portrait.ReadUnit(unit)
-    if not live then return info end
-
-    for _, key in ipairs({ "race", "raceFile", "sex", "class", "classFile" }) do
-        if live[key] ~= nil and info[key] == nil then info[key] = live[key] end
-    end
-
-    -- Keep it. RecordSighting only writes to a record that already exists,
-    -- which is the usual case; but the FIRST time a note window opens on a
-    -- stranger there is no record yet, and the reading was thrown away. The
-    -- window showed a live face, then a question mark once saving created
-    -- the record without it. Stash it either way.
-    if PN.Data then
-        if PN.Data.RecordSighting then
-            pcall(PN.Data.RecordSighting, name, realm, live)
-        end
-        if PN.Data.RememberAppearance then
-            pcall(PN.Data.RememberAppearance, name, realm, live)
-        end
-    end
-    return info
+function Portrait.Resolve(name,realm)
+    return PN.Profiles.Get(name)
 end
 
 --- A round framed face for the note window and search results.

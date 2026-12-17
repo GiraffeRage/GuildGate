@@ -111,7 +111,11 @@ Notes longer than an addon message allows are split and rebuilt automatically â€
 
 ### Grudgekeeper
 
-If you run [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper), GuildGate can pull its notes in â€” enable it in settings and press **Import from Grudgekeeper now**. Imports land in the Guild tab marked as theirs. Grudgekeeper's own data is only ever read, never written.
+If [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper) is loaded, GuildGate imports tracked players and available notes automatically at login and every 30 seconds outside combat. Right-click the GuildGate minimap button to change **Automatically import from Grudgekeeper**. An automatic check leaves unchanged entries you cleared in GuildGate alone. **Sync with Grudgekeeper now** can restore them. Sending tracked players back is a separate option for supported versions.
+
+Gate Notes show the player's class, level, guild and last known zone when available. GuildGate uses WoW's race portrait and class badge when it knows the character's race and sex. It falls back to a class icon when possible. No custom face image is stored.
+
+When you share a Gate Note or tag, guildmates using 3.15.7 or later can also see the player details on both note tabs. Both sides need the update for this. Old entries can fill in after a new sighting or a sync with an updated author who has the details. Unchanged imported Death Note lines and automatically added tracking tags stay local. Your own edits and tags follow your sharing settings.
 
 ## Services
 

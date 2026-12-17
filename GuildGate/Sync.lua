@@ -376,21 +376,36 @@ function Sync.BroadcastNote(name, realm)
 
     local tagBits = {}
     for tagName, entry in pairs(rec.tags or {}) do
-        local subs = table.concat(entry.subtags or {}, ",")
-        tagBits[#tagBits + 1] = Esc(tagName) .. (subs ~= "" and (">" .. Esc(subs)) or "")
+        if not entry.fromGK then
+            local subs = table.concat(entry.subtags or {}, ",")
+            tagBits[#tagBits + 1] = Esc(tagName) .. (subs ~= "" and (">" .. Esc(subs)) or "")
+        end
     end
 
+    -- A Death Note is personal. Exclude imported text and locally imported tags.
+    local text = rec.note or ""
+    if rec.gkLine then
+        local keep = {}
+        for part in (text.."\n"):gmatch("([^\n]*)\n") do
+            if not Sync.NoteHasLine(part,rec.gkLine) then keep[#keep+1]=part end
+        end
+        text=table.concat(keep," ")
+    end
+    if #tagBits==0 and not text:find("%S") then return end
     local body = table.concat({
         Esc(rec.name or name),
         Esc(rec.realm or realm or ""),
         -- Clamped here too, not only in the box: a note saved by an
         -- older build, or pasted before the cap existed, would otherwise
         -- still go out as dozens of chunks.
-        Esc(Clean(rec.note or "", Sync.LIMITS.note) or ""),
+        Esc(Clean(text, Sync.LIMITS.note) or ""),
         table.concat(tagBits, "\t"),
     }, "|")
 
-    if Send("N", body, rec.noteVersion or 0) then PN.NoteRemoval.Shared(rec) end
+    if Send("N", body, rec.noteVersion or 0) then
+        PN.NoteRemoval.Shared(rec)
+        PN.Profiles.Send(rec)
+    end
 end
 
 --- Share a single tag change, which is small and frequent.
@@ -491,8 +506,9 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
         if Canon(who)==Canon(sender) and ((entry.version or 0)>version
             or (version>0 and entry.version==version)) then return end
     end
+    local prior
     for who in pairs(by) do
-        if Canon(who)==Canon(sender) then by[who]=nil end
+        if Canon(who)==Canon(sender) then prior=by[who];by[who]=nil end
     end
     local tags = {}
     for _, bit in ipairs(tagBits) do
@@ -509,6 +525,8 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
     end
     store[key] = by
     by[sender] = {
+        profile = prior and prior.profile,
+        localProfile = prior and prior.localProfile,
         version = version,
         author = sender,
         name = name,
@@ -521,7 +539,9 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
 end
 
 local function HandlePayload(sender, kind, body, id)
-    if kind == "X" then
+    if kind == "H" then
+        PN.Profiles.Receive(sender,body)
+    elseif kind == "X" then
         PN.NoteRemoval.Receive(sender,body)
     elseif kind == "N" then
         if not id:match("^%d+$") then return end
@@ -736,89 +756,7 @@ end
 --- Pull notes and tags out of Grudgekeeper, when the player asked for it.
 --- Read-only: Grudgekeeper's own store is never written to.
 function Sync.ImportGrudgekeeper()
-    if not Settings().importGrudgekeeper then return 0, "turned off in settings" end
-
-    local db = _G.GrudgekeeperDB
-    local charDB = _G.GrudgekeeperCharDB
-    if type(db) ~= "table" and type(charDB) ~= "table" then
-        return 0, "Grudgekeeper is not installed, or has saved nothing yet"
-    end
-
-    local imported = 0
-
-    -- Grudgekeeper's own "tracked" list, which is where the notes you
-    -- write about a player actually live. This is per character, so only
-    -- the character you are logged in on is readable; the account-wide
-    -- GrudgekeeperDB below holds settings, not notes. Reading only
-    -- db.players meant a real list of written notes imported as nothing
-    -- and reported "no player records yet".
-    if type(charDB) == "table" and type(charDB.tracked) == "table" then
-        local who = (UnitName and UnitName("player")) or "Grudgekeeper"
-        for key, rec in pairs(charDB.tracked) do
-            if type(rec) == "table" then
-                local text = rec.note
-                if type(text) == "string" and text ~= "" then
-                    local name = tostring(rec.n or key)
-                    local ourKey = PN.Data.Key(name, nil)
-                    if ourKey then
-                        local store = GuildStore()
-                        store[ourKey] = store[ourKey] or {}
-                        store[ourKey]["Grudgekeeper"] = {
-                            author = who .. " (Grudgekeeper)",
-                            name = name,
-                            realm = nil,
-                            note = Clean(text, Sync.LIMITS.note) or "",
-                            tags = {},
-                            ts = tonumber(rec.t) or time(),
-                            source = "grudgekeeper",
-                        }
-                        imported = imported + 1
-                    end
-                end
-            end
-        end
-    end
-
-    local players = type(db) == "table" and db.players or nil
-    if type(players) ~= "table" then
-        if imported > 0 then return imported end
-        return 0, "Grudgekeeper has no player notes yet"
-    end
-    for key, p in pairs(players) do
-        if type(p) == "table" and type(p.notes) == "table" then
-            local name, realm = tostring(key), nil
-            if PN.Data and PN.Data.Key then
-                local _, cleanName, cleanRealm = PN.Data.Key(tostring(key))
-                if cleanName then name, realm = cleanName, cleanRealm end
-            end
-            if name and name ~= "" then
-                for author, byId in pairs(p.notes) do
-                    if type(byId) == "table" then
-                        for _, note in pairs(byId) do
-                            if type(note) == "table" and not note.del then
-                                local store = GuildStore()
-                                local ourKey = PN.Data.Key(name, realm ~= "" and realm or nil)
-                                if ourKey then
-                                    store[ourKey] = store[ourKey] or {}
-                                    store[ourKey]["Grudgekeeper:" .. tostring(author)] = {
-                                        author = tostring(author) .. " (Grudgekeeper)",
-                                        name = name,
-                                        realm = realm,
-                                        note = tostring(note.text or ""),
-                                        tags = note.tag and { tostring(note.tag) } or {},
-                                        ts = note.ts or time(),
-                                        source = "grudgekeeper",
-                                    }
-                                    imported = imported + 1
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return imported
+    return PN.GrudgekeeperBridge.Run(true)
 end
 
 -- ---------------------------------------------------------------------------
@@ -865,9 +803,8 @@ end
 -- here and tagged Kill on Sight, and everyone we track is put on the
 -- Death Note with their note.
 --
--- Nothing is deleted in either direction. Removing someone is a decision,
--- and a sync that could undo it on the next login would be worse than no
--- sync at all -- so this only ever ADDS.
+-- Automatic import is read-only. The optional reverse integration requires
+-- an exposed Grudgekeeper API and a separate opt-in.
 
 --- Is Grudgekeeper loaded, with a list we can read?
 function Sync.HasGrudgekeeper()
@@ -881,97 +818,12 @@ function Sync.HasGrudgekeeper()
         or type(_G.GrudgekeeperDB) == "table"
 end
 
---- Grudgekeeper's table, however it is reachable on this client.
-local function GKTable()
-    local GK = _G.Grudgekeeper or _G.GK
-    if type(GK) == "table" then return GK end
-    return nil
-end
-
---- The live Death Note.
----
---- GK.TrackedList() is the only correct reader: with sharing turned on the
---- real list is db.deathNotes[faction], NOT char.tracked, and reading the
---- latter would quietly sync the wrong list.
 local function DeathNote()
-    local GK = GKTable()
-    if GK and type(GK.TrackedList) == "function" then
-        local ok, list = pcall(GK.TrackedList)
-        if ok and type(list) == "table" then return list, GK end
-    end
-    local charDB = _G.GrudgekeeperCharDB
-    if type(charDB) == "table" and type(charDB.tracked) == "table" then
-        return charDB.tracked, GK
-    end
-    return nil, GK
+    return PN.GrudgekeeperBridge.Tracked()
 end
 
---- "First Last" from a Death Note key, which is "First Last-Realm".
----
---- GK.Show does this itself and also handles its screenshot mode, so it is
---- preferred; the pattern is the fallback for a client where only the
---- saved variables are readable.
-local function NameFromKey(key, GK)
-    if type(key) ~= "string" or key == "" then return nil end
-    if GK and type(GK.Show) == "function" then
-        local ok, shown = pcall(GK.Show, key)
-        if ok and type(shown) == "string" and shown ~= "" then return shown end
-    end
-    return (key:match("^(.-)%-[^%-]*$")) or key
-end
-
---- Bring the Death Note in: track them here, tag them Kill on Sight, and
---- keep their note. Returns how many we changed.
 function Sync.PullGrudgekeeper()
-    local list, GK = DeathNote()
-    if type(list) ~= "table" then return 0 end
-
-    local changed = 0
-    for key, entry in pairs(list) do
-        if type(entry) == "table" then
-            local name = NameFromKey(key, GK)
-            if name and name ~= "" and not (PN.Tracking and PN.Tracking.IsSelf(name, nil)) then
-                local touched = false
-
-                -- Tracking is itself a tag here, so this covers "Tracked".
-                if PN.Tracking and not PN.Tracking.Is(name, nil) then
-                    if PN.Tracking.Start(name, nil, true) then touched = true end
-                end
-
-                -- Kill on Sight, unless it is already on them.
-                if PN.Data and PN.Data.HasTag and PN.Data.AddTag then
-                    local okHas, has = pcall(PN.Data.HasTag, name, nil, "Kill on Sight")
-                    if okHas and not has then
-                        if pcall(PN.Data.AddTag, name, nil, "Kill on Sight", true) then
-                            touched = true
-                        end
-                    end
-                end
-
-                -- Their note, and the facts worth keeping.
-                if PN.Data and PN.Data.GetOrCreate then
-                    local okRec, rec = pcall(PN.Data.GetOrCreate, name, nil)
-                    if okRec and type(rec) == "table" then
-                        if type(entry.note) == "string" and entry.note ~= ""
-                           and not Sync.NoteHasLine(rec.note, entry.note) then
-                            rec.note = Sync.AppendLine(rec.note, entry.note)
-                            touched = true
-                        end
-                        if type(entry.l) == "number" and entry.l > 0
-                           and (rec.level or 0) < entry.l then
-                            rec.level = entry.l
-                        end
-                        if type(entry.c) == "string" and entry.c ~= "" then
-                            rec.class = rec.class or entry.c
-                        end
-                    end
-                end
-
-                if touched then changed = changed + 1 end
-            end
-        end
-    end
-    return changed
+    return PN.GrudgekeeperBridge.Run(true)
 end
 
 --- Send everyone we track over to the Death Note, with their note.
@@ -988,7 +840,7 @@ function Sync.PushGrudgekeeper()
     -- entry nor overwrite the note GK already holds.
     local present = {}
     for key in pairs(list) do
-        local n = NameFromKey(key, GK)
+        local n = PN.Data.Key(key)
         if n then present[n:lower()] = key end
     end
 
@@ -1006,7 +858,7 @@ function Sync.PushGrudgekeeper()
                 end
                 if type(key) == "string" and key ~= "" then
                     local okTrack, added = pcall(GK.Track, {
-                        key = key, l = rec.level, c = rec.class,
+                        key = key, l = rec.level, c = rec.classFile or rec.class, r = rec.race,
                     })
                     if okTrack and added then
                         if type(rec.note) == "string" and rec.note ~= ""
@@ -1029,14 +881,11 @@ end
 --- Both directions. Returns brought in, sent over, and a reason when it
 --- could not run at all.
 function Sync.SyncGrudgekeeper()
-    if not Settings().importGrudgekeeper then
-        return 0, 0, "Grudgekeeper syncing is turned off in guild settings."
-    end
     if not Sync.HasGrudgekeeper() then
         return 0, 0, "Grudgekeeper is not installed, or has saved nothing yet."
     end
     local pulled = Sync.PullGrudgekeeper() or 0
-    local pushed = Sync.PushGrudgekeeper() or 0
+    local pushed = Settings().importGrudgekeeper and Sync.PushGrudgekeeper() or 0
     if PN.Tracking and PN.Tracking.Refresh then pcall(PN.Tracking.Refresh) end
     return pulled, pushed, nil
 end

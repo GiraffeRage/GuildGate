@@ -125,6 +125,11 @@ local function Cutoff(s,key,author)
     return math.max(s and s.all[key] or -1, by and by[author] or -1)
 end
 
+function R.CanImport(key,stamp)
+    local cutoff=Cutoff(State(),key,Sync.Canon(PN.MyFullName()))
+    return (tonumber(stamp) or 0)*1000 > cutoff
+end
+
 function R.Accept(key,sender,version)
     local s = State()
     if version < 0 or version > Now()+60000 or version <= Cutoff(s,key,Sync.Canon(sender)) then return false end
@@ -148,7 +153,7 @@ local function Clear(s,key,author,stamp,all,localAction,keepDraft)
     local by = store[key]
     if by then
         for who,entry in pairs(by) do
-            if (all or Sync.Canon(who)==author) and (entry.version or 0) <= stamp then by[who] = nil end
+            if (all or (localAction and entry.importedMine) or Sync.Canon(who)==author) and (entry.version or 0) <= stamp then by[who] = nil end
         end
         if not next(by) then store[key] = nil end
     end
@@ -167,7 +172,7 @@ function R.HasMine(name)
     if not Data.IsEmpty(Data.Get(key)) then return true end
     local me = Sync.Canon(PN.MyFullName())
     for who,entry in pairs(Sync.GuildStore()[key] or {}) do
-        if Sync.Canon(who)==me and not Data.IsEmpty(entry) then return true end
+        if (entry.importedMine or Sync.Canon(who)==me) and not Data.IsEmpty(entry) then return true end
     end
     return false
 end

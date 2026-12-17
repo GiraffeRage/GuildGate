@@ -4,7 +4,7 @@
 
 local ADDON_NAME, PN = ...
 
-PN.VERSION = "3.15.6"
+PN.VERSION = "3.15.7"
 do
     local GetMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     if type(GetMeta) == "function" then
@@ -116,6 +116,7 @@ frame:SetScript("OnEvent", function(_, event)
         end
     end
     PN.NoteRemoval.Prune()
+    PN.GrudgekeeperBridge.Start()
     PN.Search.ApplyButtonSettings()
     PN.GuildTab.Start()
 

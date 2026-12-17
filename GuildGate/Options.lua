@@ -48,6 +48,7 @@ local function MakeCheckbox(parent, label, key, tip)
     cb.text:SetText(label)
     cb:SetScript("OnClick", function(self)
         Settings()[key] = self:GetChecked() and true or false
+        if key=="autoGrudgekeeper" and Settings()[key] then PN.GrudgekeeperBridge.Run(false) end
         Refresh()
     end)
     if tip then
@@ -419,7 +420,7 @@ local function Build()
     -- already asked for by name. These are the presentation choices only.
     Place(MakeNote(content, "Right-click a player, or click the eye on "
         .. "their note, to be alerted when they are seen. Tracking is "
-        .. "private: it is never shared with your guild."))
+        .. "stored as a tag. Guild sharing can include this tag and player details."))
     Place(MakeCheckbox(content, "Badge over a tracked player's portrait",
         "trackMarker",
         "Marks the target frame when the player you are looking at is "
@@ -504,12 +505,9 @@ local function Build()
     -- an addon most players will not have.
     if PN.Sync and PN.Sync.HasGrudgekeeper and PN.Sync.HasGrudgekeeper() then
         BeginCard("Grudgekeeper", MARK_ALERT)
-        Place(MakeNote(content, "Everyone on the Death Note is tracked "
-            .. "here and tagged Kill on Sight, and everyone you track is "
-            .. "put on the Death Note. Nothing is ever deleted either "
-            .. "way, and none of it is shared with your guild."))
-        Place(MakeCheckbox(content, "Keep in step with Grudgekeeper",
-            "importGrudgekeeper"))
+        Place(MakeNote(content, "Import tracked players, notes and available player details at login and every 30 seconds outside combat. Imported notes stay local. Shared Gate Notes can include player details."))
+        Place(MakeCheckbox(content, "Automatically import from Grudgekeeper", "autoGrudgekeeper"))
+        Place(MakeCheckbox(content, "Send tracked players back when supported", "importGrudgekeeper"))
 
         local gkBtn = CreateFrame("Button", nil, content,
             "UIPanelButtonTemplate")
