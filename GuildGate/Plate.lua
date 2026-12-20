@@ -320,10 +320,10 @@ local TOAST_CARD = 30          -- the card the text sits in
 -- that letting the badge grow with the text, as it did at 75px, is
 -- what made the border blurry.
 local TOAST_ICON_MAX = 66
-local function DressToast(toast)
+local function DressToast(toast, tourBorder)
     -- The card. It starts part-way across the badge so its left edge
     -- is hidden behind it, which is what sells the overhang.
-    local card = CreateFrame("Frame", nil, toast)
+    local card = CreateFrame("Frame", nil, toast, tourBorder and "BackdropTemplate" or nil)
     card:SetHeight(TOAST_CARD)
     card:SetPoint("LEFT", toast, "LEFT", TOAST_ICON * 0.5, 0)
     card:SetPoint("RIGHT", toast, "RIGHT", 0, 0)
@@ -334,11 +334,12 @@ local function DressToast(toast)
             end
             card:SetBackdrop({
                 bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                edgeSize = 14,
+                edgeFile = tourBorder and "Interface\\Buttons\\WHITE8X8" or "Interface\\Tooltips\\UI-Tooltip-Border",
+                edgeSize = tourBorder and 1 or 14,
                 insets = { left = 3, right = 3, top = 3, bottom = 3 },
             })
             card:SetBackdropColor(0, 0, 0, 0.85)
+            if tourBorder then card:SetBackdropBorderColor(0.85, 0.65, 0.32, 1) end
         end)
         if not ok then toast.__noBackdrop = true end
     end
@@ -746,7 +747,7 @@ function Plate.TourPreview(parent)
     FitArt(button, 28)
     local alert = CreateFrame("Frame", nil, parent)
     alert:SetSize(280, TOAST_ICON)
-    DressToast(alert)
+    DressToast(alert, true)
     PaintToast(alert, "Briar Moon", PN.Tags.TRACK, 60, 48, PN.Tags.IconPath(PN.Tags.TRACK))
     return button, alert
 end
