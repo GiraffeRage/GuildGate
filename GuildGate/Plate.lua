@@ -520,6 +520,9 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
        and (not nowLevel or nowLevel <= 0 or seenLevel ~= nowLevel) then
         parts[#parts + 1] = ("(Last seen lvl. %d)"):format(seenLevel)
     end
+    if f.__threat=="cast" or (f.__threat=="stealth" and Settings().alertStealthTargetOnly) then
+        parts[1]=parts[1] and ("Level %d  -  Targeting you"):format(nowLevel) or "Targeting you"
+    end
     f.level:SetText(f.__threat and #parts==0 and "Enemy player" or table.concat(parts, " "))
 
     -- "Track" is the tag's name on a chip, where space is tight. In a
@@ -581,6 +584,8 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath or "Interface\\Icons\\INV_Misc_Spyglass_02")
     if threat=="target" then
         f.tag:SetTextColor(1,0.48,0.19)
+    elseif threat=="cast" then
+        f.tag:SetTextColor(0.40,0.85,1)
     elseif threat=="stealth" then
         f.tag:SetTextColor(0.84,0.60,1)
     else

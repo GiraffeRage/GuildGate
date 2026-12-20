@@ -10,7 +10,9 @@ local spells = {
     [1856]="Vanish", [1857]="Vanish", [11327]="Vanish", [11329]="Vanish",
     [20580]="Shadowmeld",
 }
+local soundKeys = {target="alertTargetSoundId",stealth="alertStealthSoundId",cast="alertCastSoundId"}
 local icons = {
+    cast="Interface\\Icons\\Spell_Arcane_Blast",
     target="Interface\\Icons\\Ability_Hunter_SniperShot",
     stealth="Interface\\Icons\\Ability_Stealth",
 }
@@ -39,25 +41,47 @@ local function Enemy(unit)
     return key,name
 end
 
-local function Warn(kind,name,level,spell,sample)
+-- Test the particular enemy at the instant of the action. A cached
+-- target, or another enemy looking at the player, cannot qualify it.
+local function TargetingMe(unit)
+    return Read(UnitIsUnit,unit.."target","player")==true
+end
+
+local function CastDetails(id,channel)
+    local verb=channel and "Channeling" or "Casting"
+    if not Secret(id) and type(id)=="number" and C_Spell then
+        local name=Read(C_Spell.GetSpellName,id)
+        if type(name)=="string" and name~="" and #name<=90 and not name:find("[|%c]") then
+            local icon=Read(C_Spell.GetSpellTexture,id)
+            return verb.." "..name,type(icon)=="number" and icon>0 and icon or nil
+        end
+    end
+    return verb.." a spell"
+end
+
+local function Warn(kind,name,level,spell,sample,icon)
     local label
     if kind=="target" then
         label="Targeting you!"
+    elseif kind=="cast" then
+        label=spell
     else
         label="Entered stealth"
         if spell and spell~="Stealth" then label=label.." ("..spell..")" end
     end
-    local frame=PN.Plate.ShowAlert(name,label,level,nil,icons[kind],kind,sample)
+    local frame=PN.Plate.ShowAlert(name,label,level,nil,icon or icons[kind],kind,sample)
     if not frame then return false end
     if not sample then
         if kind=="target" then
             PN.Print(name.." is targeting you!")
+        elseif kind=="cast" then
+            PN.Print(name.." is "..label:sub(1,1):lower()..label:sub(2).." while targeting you.")
         else
             PN.Print(name.." entered stealth"..(spell=="Stealth" and "." or " ("..spell..")."))
         end
     end
     local cfg=PN.Settings.Get()
-    local sound=cfg[kind=="target" and "alertTargetSoundId" or "alertStealthSoundId"]
+    local sound=cfg[soundKeys[kind]]
     if sound and sound~="none" then pcall(PN.AlertSound.Play,sound) end
     return true
 end
@@ -68,7 +92,8 @@ function Alerts.Preview(kind)
         PN.Plate.SetAlertPreview(false)
         PN.Options.SyncAlertButton()
     end
-    Warn(kind,"Briar Moon",60,"Vanish",true)
+    local icon=kind=="cast" and "Interface\\Icons\\Spell_Frost_FrostBolt02" or nil
+    Warn(kind,"Briar Moon",60,kind=="cast" and "Casting Frostbolt" or "Vanish",true,icon)
 end
 
 -- Keep independent repeat windows. A targeting warning must never mute the
@@ -87,11 +112,11 @@ local function State(key,now)
     return s
 end
 
-local function Notify(s,kind,unit,name,spell,now,cfg)
+local function Notify(s,kind,unit,name,spell,now,cfg,icon)
     if s[kind] and now-s[kind]<(tonumber(cfg.alertThrottle) or 60) then return false end
     local level=Read(UnitLevel,unit)
     if type(level)~="number" or level<=0 then level=nil end
-    if Warn(kind,name,level,spell) then
+    if Warn(kind,name,level,spell,false,icon) then
         s[kind]=now
         return true
     end
@@ -127,9 +152,15 @@ local function Detect(event,unit,info,id)
     if unit~="target" and unit~="focus" and unit~="mouseover" and not unit:match("^nameplate%d+$") then return end
     if event=="NAME_PLATE_UNIT_REMOVED" then units[unit]=nil; return end
     local cfg=GuildGateDB and GuildGateDB.settings or PN.Settings.Get()
-    if not cfg.enabled or not (cfg.alertTargeted or cfg.alertStealth) then return end
+    if not cfg.enabled or not (cfg.alertTargeted or cfg.alertStealth or cfg.alertCastTargeted) then return end
     local spell,scan
-    if event=="UNIT_SPELLCAST_SUCCEEDED" then
+    local channel=event=="UNIT_SPELLCAST_CHANNEL_START"
+    local casting=channel or event=="UNIT_SPELLCAST_START"
+    if casting then
+        if not cfg.alertCastTargeted then return end
+        -- Stealth abilities use the successful cast/aura path only.
+        if not Secret(id) and spells[id] then return end
+    elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
         if not cfg.alertStealth or Secret(id) then return end
         spell=spells[id]
         if not spell then return end
@@ -163,6 +194,11 @@ local function Detect(event,unit,info,id)
     units[unit]=key
     local now=GetTime()
     local s=State(key,now)
+    if casting then
+        if not TargetingMe(unit) then return end
+        local label,icon=CastDetails(id,channel)
+        return Notify(s,"cast",unit,name,label,now,cfg,icon)
+    end
     if cfg.alertStealth and (scan or (not known and not spell)) then
         local found=Scan(unit)
         if found~=nil then
@@ -172,6 +208,7 @@ local function Detect(event,unit,info,id)
     end
     if spell then
         s.hidden=true
+        if cfg.alertStealthTargetOnly and not TargetingMe(unit) then return end
         return Notify(s,"stealth",unit,name,spell,now,cfg)
     end
     if cfg.alertTargeted and event~="UNIT_AURA" then
@@ -194,7 +231,7 @@ end
 
 local watcher=CreateFrame("Frame")
 for _,event in ipairs({"PLAYER_ENTERING_WORLD","UNIT_TARGET","UNIT_SPELLCAST_SUCCEEDED",
-    "UNIT_AURA","PLAYER_FOCUS_CHANGED"}) do
+    "UNIT_SPELLCAST_START","UNIT_SPELLCAST_CHANNEL_START","UNIT_AURA","PLAYER_FOCUS_CHANGED"}) do
     pcall(watcher.RegisterEvent,watcher,event)
 end
 watcher:SetScript("OnEvent",function(_,event,unit,...)

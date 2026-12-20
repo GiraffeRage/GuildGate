@@ -311,9 +311,38 @@ local function Build()
     Place(MakeSlider(content, "How many tags at once", "nameplateMaxTags", 1, 6, 1))
 
     BeginCard("Alerts", MARK_ALERT)
-    Place(MakeNote(content, "Nearby enemy players can trigger these warnings without a tag. They appear only when WoW reports the target or stealth ability."))
+    local quiet=CreateFrame("Button",nil,content,"UIPanelButtonTemplate")
+    quiet:SetSize(166,24)
+    quiet:SetText("Use quieter alerts")
+    quiet:SetScript("OnClick",function()
+        local cfg=Settings()
+        cfg.alertTargeted=false
+        cfg.alertStealth=true
+        cfg.alertStealthTargetOnly=true
+        cfg.alertCastTargeted=true
+        Options.Load()
+    end)
+    controls.quietAlerts=Place(quiet,4)
+    Place(MakeNote(content, "This preset warns only when an enemy targeting you enters stealth or starts a cast. You can adjust each option below."))
     local function WarningRow(kind,label,enabledKey,soundKey)
-        Place(MakeCheckbox(content,label,enabledKey),2)
+        local toggle=Place(MakeCheckbox(content,label,enabledKey),2)
+        controls[enabledKey]=toggle
+        if kind=="stealth" then
+            local filter=MakeCheckbox(content,"Only if that enemy is targeting me","alertStealthTargetOnly",
+                "Skip the warning if WoW cannot confirm that the enemy is targeting you.")
+            local row=CreateFrame("Frame",nil,content)
+            row:SetSize(CARD_W-24,24)
+            filter:SetPoint("LEFT",row,"LEFT",26,0)
+            row.Load=function()
+                filter:Load()
+                local enabled=Settings().alertStealth
+                filter:SetEnabled(enabled)
+                filter.text:SetAlpha(enabled and 1 or 0.5)
+            end
+            toggle:HookScript("OnClick",row.Load)
+            controls.alertStealthTargetOnly=filter
+            Place(row,2)
+        end
         local row=CreateFrame("Frame",nil,content)
         row:SetSize(CARD_W-24,26)
         local title=Label(row,"Sound")
@@ -344,10 +373,12 @@ local function Build()
         controls[soundKey]=row
         Place(row,10)
     end
-    WarningRow("target","Warn when an enemy targets me","alertTargeted","alertTargetSoundId")
+    WarningRow("target","Warn as soon as an enemy targets me","alertTargeted","alertTargetSoundId")
     WarningRow("stealth","Warn when an enemy enters stealth","alertStealth","alertStealthSoundId")
+    WarningRow("cast","Warn if an enemy targeting me starts casting","alertCastTargeted","alertCastSoundId")
+    Place(MakeNote(content, "Includes channels. The enemy may be targeting you while casting a spell on someone else."))
     Place(MakeCheckbox(content,"Only warn about enemies I track","alertThreatTrackedOnly",
-        "Applies to targeting and stealth warnings only."))
+        "Applies to targeting, stealth and cast warnings only."))
 
     BeginCard("Tracking and tag alerts", MARK_PLATE)
     Place(MakeCheckbox(content, "Alert me about tagged friendly players", "alertFriendly"))

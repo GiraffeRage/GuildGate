@@ -314,7 +314,7 @@ function Tour.Start()
     add("Track an enemy", "Target an untracked enemy player. Click the purple button by their portrait to add them to the Kill list. This starts tracking, adds Kill on Sight and dates their note. When GuildGate spots them nearby, you'll see an alert like this unless muted."
         .. (cfg.shitListButton == false and " In Settings, enable the one-click button under Tracking." or ""), nil, nil, "enemy")
     add("Search GuildGate", "Click the magnifying glass on the guild page or left-click the GuildGate minimap button. Search by name or tag, or choose Services to find a crafter.", SearchTarget, "box")
-    add("Your settings", "Click this gear or right-click the GuildGate minimap button. Under Alerts, preview enemy targeting and stealth warnings. Both start silent. Choose a sound for each or leave No sound selected. Under Guild, choose what to share.", SearchTarget, "settingsCog")
+    add("Your settings", "Click this gear or right-click the GuildGate minimap button. Under Alerts, click Use quieter alerts to limit warnings to stealth and casts while an enemy targets you. You can preview each warning and choose its sound. Under Guild, choose what to share.", SearchTarget, "settingsCog")
     ShowStep(1)
     if panel:IsShown() then GuildGateDB.tourVersion = PN.VERSION end
 end

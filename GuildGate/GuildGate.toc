@@ -2,7 +2,7 @@
 ## Title: GuildGate
 ## Notes: What your guild offers and needs, plus notes and tags on the players you meet. Shared over the guild channel.
 ## Author: GiraffeRage
-## Version: 3.15.9
+## Version: 3.15.10
 ## Category: Social
 ## SavedVariables: GuildGateDB
 ## IconTexture: Interface\AddOns\GuildGate\Media\Icon64
