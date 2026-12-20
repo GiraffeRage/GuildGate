@@ -311,6 +311,7 @@ local function Build()
     Place(MakeSlider(content, "How many tags at once", "nameplateMaxTags", 1, 6, 1))
 
     BeginCard("Alerts", MARK_ALERT)
+    local alertsTop=cardTop
     local quiet=CreateFrame("Button",nil,content,"UIPanelButtonTemplate")
     quiet:SetSize(166,24)
     quiet:SetText("Use quieter alerts")
@@ -377,8 +378,17 @@ local function Build()
     WarningRow("stealth","Warn when an enemy enters stealth","alertStealth","alertStealthSoundId")
     WarningRow("cast","Warn if an enemy targeting me starts casting","alertCastTargeted","alertCastSoundId")
     Place(MakeNote(content, "Includes channels. The enemy may be targeting you while casting a spell on someone else."))
-    Place(MakeCheckbox(content,"Only warn about enemies I track","alertThreatTrackedOnly",
+    local tracked=Place(MakeCheckbox(content,"Only warn about enemies I track","alertThreatTrackedOnly",
         "Applies to targeting, stealth and cast warnings only."))
+
+    -- Highlight complete rows, including their labels, without intercepting clicks.
+    local warnings=CreateFrame("Frame",nil,card)
+    warnings:SetPoint("TOPLEFT",controls.alertTargeted,"TOPLEFT",0,0)
+    warnings:SetPoint("BOTTOMRIGHT",controls.alertCastSoundId,"BOTTOMRIGHT",0,0)
+    local trackedRow=CreateFrame("Frame",nil,card)
+    trackedRow:SetPoint("TOPLEFT",tracked,"TOPLEFT",0,0)
+    trackedRow:SetPoint("BOTTOMRIGHT",tracked.text,"BOTTOMRIGHT",2,-4)
+    panel.alertGuide={scroll=scroll,top=alertsTop,warnings=warnings,quiet=quiet,tracked=trackedRow}
 
     BeginCard("Tracking and tag alerts", MARK_PLATE)
     Place(MakeCheckbox(content, "Alert me about tagged friendly players", "alertFriendly"))
@@ -614,6 +624,11 @@ local function Build()
     panel:SetScript("OnShow", function() Options.Load() end)
     Options.panel = panel
     return panel
+end
+
+function Options.AlertGuide()
+    local f=Build()
+    return f,f.alertGuide
 end
 
 --- The panel and every control on it. Tests only, mirroring

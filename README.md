@@ -26,6 +26,8 @@ Built for **WoW Forever** (Interface 16001).
 
 GuildGate offers a short guided tour once per account and add-on version. Follow the highlighted controls or choose **Skip** to dismiss it for this version. The guide waits until you are out of combat.
 
+The tracking lesson shows the purple button on an example enemy target. The final three steps open Alerts, show silent examples of targeting, stealth and casting, and highlight the quieter preset and tracked-only filter. The tour leaves your settings unchanged unless you choose to edit them.
+
 ## Getting started
 
 1. Right-click any player.

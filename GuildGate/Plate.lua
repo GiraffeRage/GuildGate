@@ -569,18 +569,8 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     f:SetWidth(math.max(200, textX + w + 16))
 end
 
---- Show the toast for one player. `seen` is the level we last wrote
---- down; `now` is what they are this moment. Either may be missing.
-function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, sample)
-    local f = EnsureToast()
-    -- A preview is the player asking to see it, so it ignores the
-    -- mute; a real alert in a dungeon does not.
-    if not sample and not f.__preview and AlertMutedHere() then return nil end
-    if not threat and not f.__preview and f.__threat and f:IsShown() then return nil end
-    f:SetFrameStrata((sample or f.__preview) and "FULLSCREEN_DIALOG" or "HIGH")
-    f.__threat,f.__sample=threat,sample
-    f.__who = name
-    if sample then f.__who=nil end
+local function PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
+    f.__threat=threat
     PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath or "Interface\\Icons\\INV_Misc_Spyglass_02")
     if threat=="target" then
         f.tag:SetTextColor(1,0.48,0.19)
@@ -591,6 +581,30 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     else
         f.tag:SetTextColor(0.62,0.60,0.55)
     end
+end
+
+-- Examples share the renderer, never the live notification or its handlers.
+function Plate.TourAlert(parent,kind,label,icon)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetSize(280,TOAST_ICON)
+    DressToast(f)
+    PaintAlert(f,"Briar Moon",label,60,nil,icon,kind)
+    return f
+end
+
+--- Show the toast for one player. `seen` is the level we last wrote
+--- down; `now` is what they are this moment. Either may be missing.
+function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, sample)
+    local f = EnsureToast()
+    -- A preview is the player asking to see it, so it ignores the
+    -- mute; a real alert in a dungeon does not.
+    if not sample and not f.__preview and AlertMutedHere() then return nil end
+    if not threat and not f.__preview and f.__threat and f:IsShown() then return nil end
+    f:SetFrameStrata((sample or f.__preview) and "FULLSCREEN_DIALOG" or "HIGH")
+    f.__sample=sample
+    f.__who = name
+    if sample then f.__who=nil end
+    PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
     if f.SetClampedToScreen then f:SetClampedToScreen(true) end
     f:Show()
     -- Clickable while it is up: left targets, right dismisses.

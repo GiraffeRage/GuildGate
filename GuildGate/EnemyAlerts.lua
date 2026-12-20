@@ -59,16 +59,24 @@ local function CastDetails(id,channel)
     return verb.." a spell"
 end
 
+local function AlertLabel(kind,spell)
+    if kind=="target" then return "Targeting you!" end
+    if kind=="cast" then return spell end
+    return "Entered stealth"..(spell and spell~="Stealth" and " ("..spell..")" or "")
+end
+
+local function Sample(kind)
+    if kind=="cast" then return "Casting Frostbolt","Interface\\Icons\\Spell_Frost_FrostBolt02" end
+    return "Vanish",icons[kind]
+end
+
+function Alerts.TourExample(parent,kind)
+    local spell,icon=Sample(kind)
+    return PN.Plate.TourAlert(parent,kind,AlertLabel(kind,spell),icon)
+end
+
 local function Warn(kind,name,level,spell,sample,icon)
-    local label
-    if kind=="target" then
-        label="Targeting you!"
-    elseif kind=="cast" then
-        label=spell
-    else
-        label="Entered stealth"
-        if spell and spell~="Stealth" then label=label.." ("..spell..")" end
-    end
+    local label=AlertLabel(kind,spell)
     local frame=PN.Plate.ShowAlert(name,label,level,nil,icon or icons[kind],kind,sample)
     if not frame then return false end
     if not sample then
@@ -92,8 +100,8 @@ function Alerts.Preview(kind)
         PN.Plate.SetAlertPreview(false)
         PN.Options.SyncAlertButton()
     end
-    local icon=kind=="cast" and "Interface\\Icons\\Spell_Frost_FrostBolt02" or nil
-    Warn(kind,"Briar Moon",60,kind=="cast" and "Casting Frostbolt" or "Vanish",true,icon)
+    local spell,icon=Sample(kind)
+    Warn(kind,"Briar Moon",60,spell,true,icon)
 end
 
 -- Keep independent repeat windows. A targeting warning must never mute the

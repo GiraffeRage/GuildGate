@@ -31,7 +31,45 @@ local function PersonalTab(tab)
     return f.gateTabs[tab]
 end
 
+-- Keep settings usable during the lesson. Remember the scroll position
+-- even if the player already had settings open before the tour started.
+local alertVisit
+local function LeaveAlerts()
+    if not alertVisit then return end
+    local visit=alertVisit
+    alertVisit=nil
+    visit.scroll:SetVerticalScroll(visit.offset)
+    if visit.anchor then
+        visit.frame:ClearAllPoints()
+        visit.frame:SetPoint(unpack(visit.anchor,1,5))
+    end
+    if not visit.wasOpen then visit.frame:Hide() end
+end
+
+local function AlertTarget(key)
+    if openedSearch and PN.Search.window then
+        PN.Search.window:Hide()
+        openedSearch=nil
+    end
+    local f,guide=PN.Options.AlertGuide()
+    local scroll=guide.scroll
+    if not alertVisit then
+        alertVisit={frame=f,scroll=scroll,wasOpen=f:IsShown(),offset=scroll:GetVerticalScroll()}
+    end
+    f:Show()
+    local space=panel:GetWidth()+24
+    if f:GetLeft() and f:GetLeft()<space and UIParent:GetWidth()-f:GetRight()<space and not alertVisit.anchor then
+        alertVisit.anchor={f:GetPoint()}
+        f:ClearAllPoints()
+        f:SetPoint("LEFT",UIParent,"LEFT",math.max(0,(UIParent:GetWidth()-f:GetWidth()-space)/2),0)
+    end
+    if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+    scroll:SetVerticalScroll(math.max(0,math.min(guide.top-8,scroll:GetVerticalScrollRange())))
+    return guide[key]
+end
+
 local function Finish()
+    LeaveAlerts()
     LeavePage()
     glow:Hide()
     portraitGlow:Hide()
@@ -72,6 +110,7 @@ end
 local function Outline(frame, target)
     frame:Hide()
     frame:ClearAllPoints()
+    frame:SetAlpha(1)
     if not target or not target:IsVisible() then return end
     if frame == portraitGlow then
         -- Keep the guide independent of protected unit frame anchors.
@@ -89,6 +128,7 @@ local function Outline(frame, target)
 end
 
 local function PortraitTarget(key)
+    if key == "warnings" then return end
     if key == "mine" then return _G.PlayerFramePortrait or _G.PlayerFrame end
     if key == "enemy" then return _G.GuildGateShitList end
     if UnitIsPlayer and UnitIsPlayer("target") and not UnitIsUnit("player", "target") then
@@ -144,17 +184,70 @@ local function Examples()
         label(menu.current,tag,27,y+1,c.r,c.g,c.b)
     end
 
-    local enemy = card(174)
-    label(enemy,"Example target",18,16,unpack(PN.Skin.MUTED))
-    label(enemy,"Briar Moon",18,38,1,0.38,0.32)
-    local face = PN.Portrait.Create(enemy,42)
-    face:SetPoint("TOPRIGHT",enemy,"TOPRIGHT",-73,-16)
-    face:Update({classFile="WARRIOR"})
+    -- A passive version of the selected target. The bar, portrait and
+    -- level openings use coordinates in WoW's 256 x 128 target texture.
+    local enemy = card(216)
+    local selected = CreateFrame("Frame",nil,enemy)
+    enemy.selected=selected
+    selected:SetSize(230,92)
+    selected:SetPoint("TOP",enemy,"TOP",-5,-27)
+    local scale=1.16
+    local function image(layer,path,x,y,w,h)
+        local t=selected:CreateTexture(nil,layer)
+        t:SetSize(w*scale,h*scale)
+        t:SetPoint("TOPLEFT",selected,"TOPLEFT",(x-24)*scale,-(y-8)*scale)
+        t:SetTexture(path)
+        return t
+    end
+    local function bar(y,h,r,g,b)
+        local t=image("BACKGROUND","Interface\\TargetingFrame\\UI-StatusBar",30,y,121,h)
+        t:SetVertexColor(r,g,b)
+        return t
+    end
+    selected.nameBar=bar(23,18,0.75,0.035,0.025)
+    selected.health=bar(42,10,0.06,0.84,0.10)
+    selected.power=bar(53,10,0.06,0.36,0.92)
+    local alliance=UnitFactionGroup and UnitFactionGroup("player")=="Horde"
+    local face=image("BORDER","Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Races",151,17,56,56)
+    -- Both the female Night Elf and male Orc occupy column 3.
+    local col=3
+    local rowIndex=alliance and 2 or 1
+    face:SetTexCoord((col+0.085)/8,(col+0.915)/8,(rowIndex+0.085)/4,(rowIndex+0.915)/4)
+    if selected.CreateMaskTexture and face.AddMaskTexture then
+        local mask=selected:CreateMaskTexture(nil,"ARTWORK")
+        mask:SetTexture(PN.Plate.MASK_ART,"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(face)
+        face:AddMaskTexture(mask)
+        selected.mask=mask
+    end
+    selected.face=face
+    selected.trim=image("ARTWORK","Interface\\TargetingFrame\\UI-TargetingFrame",24,8,198,80)
+    selected.trim:SetTexCoord(24/256,222/256,8/128,88/128)
+    local faction=image("OVERLAY","Interface\\TargetingFrame\\UI-PVP-"..(alliance and "Alliance" or "Horde"),212,44,16,16)
+    faction:SetTexCoord(0,0.625,0,0.65)
+    local function title(text,x,y)
+        local fs=selected:CreateFontString(nil,"OVERLAY","GameFontNormal")
+        fs:SetPoint("CENTER",selected,"TOPLEFT",(x-24)*scale,-(y-8)*scale)
+        fs:SetTextColor(1,0.88,0.3)
+        fs:SetText(text)
+        return fs
+    end
+    selected.name=title("Briar Moon",89,32)
+    selected.level=title("60",201,66)
     enemy.enemy, enemy.alert = PN.Plate.TourPreview(enemy)
-    enemy.enemy:SetPoint("TOPRIGHT",enemy,"TOPRIGHT",-22,-18)
-    enemy.alert:SetPoint("TOP",enemy,"TOP",6,-83)
-    enemy:SetHeight(103+enemy.alert:GetHeight())
-    return {mine=mine,note=menu,tags=menu,current=menu,enemy=enemy}
+    enemy.enemy:SetPoint("CENTER",selected,"TOPLEFT",(201-24)*scale,-2)
+    enemy.alert:SetPoint("TOP",enemy,"TOP",6,-133)
+    enemy:SetHeight(150+enemy.alert:GetHeight())
+    local warnings=card(1)
+    local y=13
+    for _,kind in ipairs({"target","stealth","cast"}) do
+        local sample=PN.EnemyAlerts.TourExample(warnings,kind)
+        sample:SetPoint("TOPLEFT",warnings,"TOPLEFT",22,-y)
+        warnings[kind]=sample
+        y=y+sample:GetHeight()+18
+    end
+    warnings:SetHeight(y-5)
+    return {mine=mine,note=menu,tags=menu,current=menu,enemy=enemy,warnings=warnings}
 end
 
 local function ShowStep(n)
@@ -164,10 +257,12 @@ local function ShowStep(n)
     if panel.demo then panel.demo:Hide() end
     if s.find ~= PersonalTab then LeavePage() end
     local target
+    if s.find~=AlertTarget then LeaveAlerts() end
     if s.example then
-        Finish()
+        if s.find~=AlertTarget then Finish() end
         if not panel.examples then panel.examples = Examples() end
-    elseif s.find then
+    end
+    if s.find then
         local ok, control = pcall(s.find, s.key)
         if ok and control and control:IsVisible() then target = control end
     elseif index == 1 then
@@ -189,7 +284,14 @@ local function ShowStep(n)
     end
     panel:SetHeight(90 + bodyH + (demo and demo:GetHeight()+14 or 0))
     panel:ClearAllPoints()
-    if target and s.find == PersonalTab and target:GetRight()
+    if target and s.find==AlertTarget and alertVisit then
+        local f=alertVisit.frame
+        if f:GetRight() and UIParent:GetWidth()-f:GetRight()>=panel:GetWidth()+20 then
+            panel:SetPoint("TOPLEFT",f,"TOPRIGHT",18,-54)
+        else
+            panel:SetPoint("TOPRIGHT",f,"TOPLEFT",-18,-54)
+        end
+    elseif target and s.find == PersonalTab and target:GetRight()
         and target:GetRight()+panel:GetWidth()+22 < UIParent:GetWidth() then
         panel:SetPoint("LEFT", target, "RIGHT", 18, 0)
     elseif target and target:GetBottom() then
@@ -201,7 +303,7 @@ local function ShowStep(n)
     end
     panel:Show()
     Outline(glow, demo and demo[s.example] or target)
-    if demo then
+    if demo and s.find~=AlertTarget then
         local ok, unit = pcall(PortraitTarget,s.example)
         if ok and unit then pcall(Outline,portraitGlow,unit) end
     end
@@ -224,6 +326,16 @@ local function MakeGlow(name)
     glow:SetScript("OnUpdate", function(self)
         local _, target = self:GetPoint()
         if not target or not target:IsVisible() then self:Hide() return end
+        if alertVisit then
+            -- The glow lives outside the scroll frame. Do not draw it over
+            -- unrelated controls if the player scrolls the lesson away.
+            local scroll=alertVisit.scroll
+            if target:GetTop() and scroll:GetTop() and
+                (target:GetTop()>scroll:GetTop() or target:GetBottom()<scroll:GetBottom()) then
+                self:SetAlpha(0)
+                return
+            end
+        end
         self:SetAlpha(0.84 + 0.16 * math.sin(GetTime() * 4))
     end)
 
@@ -271,7 +383,7 @@ local function Build()
     -- The player may change targets while reading, or have none at first.
     local elapsed = 0
     panel:SetScript("OnUpdate", function(_, delta)
-        if not panel.demo then return end
+        if not panel.demo or alertVisit then return end
         elapsed = elapsed + delta
         if elapsed < 0.2 then return end
         elapsed = 0
@@ -311,10 +423,13 @@ function Tour.Start()
     add("Give a player a tag", "Right-click their portrait and open Tags. Choose a category, then a tag. For example, open Positive and select Great Healer. For a custom label, select Add your own tag...", nil, nil, "tags")
     add("See current tags", "Right-click their portrait to see up to five tags at the bottom of the menu. An asterisk marks selected tags in the Tags submenu. Open Player Note for the full list."
         .. (cfg.showTagsInMenu == false and " In Settings, open General and enable Show tags beside the menu entry." or ""), nil, nil, "current")
-    add("Track an enemy", "Target an untracked enemy player. Click the purple button by their portrait to add them to the Kill list. This starts tracking, adds Kill on Sight and dates their note. When GuildGate spots them nearby, you'll see an alert like this unless muted."
-        .. (cfg.shitListButton == false and " In Settings, enable the one-click button under Tracking." or ""), nil, nil, "enemy")
+    add("Track an enemy", "Select an enemy player. Click the purple button beside their portrait to apply Track and Kill on Sight and add a dated note. The alert below shows what you'll see when they return."
+        .. (cfg.shitListButton == false and " Enable the one-click button under Tracking in Settings." or ""), nil, nil, "enemy")
     add("Search GuildGate", "Click the magnifying glass on the guild page or left-click the GuildGate minimap button. Search by name or tag, or choose Services to find a crafter.", SearchTarget, "box")
-    add("Your settings", "Click this gear or right-click the GuildGate minimap button. Under Alerts, click Use quieter alerts to limit warnings to stealth and casts while an enemy targets you. You can preview each warning and choose its sound. Under Guild, choose what to share.", SearchTarget, "settingsCog")
+    add("Your settings", "Click this gear or right-click the GuildGate minimap button. Scroll to Alerts for enemy warnings. Under Guild, choose which updates to share.", SearchTarget, "settingsCog")
+    add("Enemy warnings", "By default, you see when an enemy targets you or enters stealth. Turn on cast warnings to see spells and channels started while an enemy targets you. The spell may be aimed elsewhere.", AlertTarget, "warnings", "warnings")
+    add("Quieter alerts", "Click Use quieter alerts to skip the first targeting warning. You'll only see stealth and casts from enemies targeting you. For all nearby stealth alerts, uncheck Only if that enemy is targeting me.", AlertTarget, "quiet")
+    add("Tracked enemies only", "Check Only warn about enemies I track to limit all three warnings to your Track list. Leave it unchecked for any nearby enemy. Each warning starts silent. Choose a sound and click Preview to try it.", AlertTarget, "tracked")
     ShowStep(1)
     if panel:IsShown() then GuildGateDB.tourVersion = PN.VERSION end
 end
