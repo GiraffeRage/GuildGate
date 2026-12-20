@@ -415,7 +415,7 @@ local function EnsureToast()
             end
             return
         end
-        if button == "RightButton" then
+        if button == "RightButton" or self.__sample then
             self:Hide()
             return
         end
@@ -425,7 +425,8 @@ local function EnsureToast()
             pcall(TargetByName, self.__who, true)
             -- ...and ping them, so the rest of the group sees where
             -- they are rather than only the clicker.
-            Plate.PingTarget()
+            local ok,actual=pcall(PN.Data.UnitFullName,"target")
+            if ok and actual and PN.Data.Key(actual)==PN.Data.Key(self.__who) then Plate.PingTarget() end
         end
     end)
 
@@ -464,7 +465,8 @@ end
 
 --- Test accessor: the mute decision, which is otherwise only
 --- reachable from inside a real alert.
-function Plate.__AlertMutedHere() return AlertMutedHere() end
+Plate.AlertMutedHere = AlertMutedHere
+Plate.__AlertMutedHere = AlertMutedHere
 
 --- Ping the current target.
 ---
@@ -518,7 +520,7 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
        and (not nowLevel or nowLevel <= 0 or seenLevel ~= nowLevel) then
         parts[#parts + 1] = ("(Last seen lvl. %d)"):format(seenLevel)
     end
-    f.level:SetText(table.concat(parts, " "))
+    f.level:SetText(f.__threat and #parts==0 and "Enemy player" or table.concat(parts, " "))
 
     -- "Track" is the tag's name on a chip, where space is tight. In a
     -- sentence-shaped alert it reads as an instruction, so say what is
@@ -566,13 +568,25 @@ end
 
 --- Show the toast for one player. `seen` is the level we last wrote
 --- down; `now` is what they are this moment. Either may be missing.
-function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath)
+function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, sample)
     local f = EnsureToast()
     -- A preview is the player asking to see it, so it ignores the
     -- mute; a real alert in a dungeon does not.
-    if not f.__preview and AlertMutedHere() then return nil end
+    if not sample and not f.__preview and AlertMutedHere() then return nil end
+    if not threat and not f.__preview and f.__threat and f:IsShown() then return nil end
+    f:SetFrameStrata((sample or f.__preview) and "FULLSCREEN_DIALOG" or "HIGH")
+    f.__threat,f.__sample=threat,sample
     f.__who = name
-    PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
+    if sample then f.__who=nil end
+    PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath or "Interface\\Icons\\INV_Misc_Spyglass_02")
+    if threat=="target" then
+        f.tag:SetTextColor(1,0.48,0.19)
+    elseif threat=="stealth" then
+        f.tag:SetTextColor(0.84,0.60,1)
+    else
+        f.tag:SetTextColor(0.62,0.60,0.55)
+    end
+    if f.SetClampedToScreen then f:SetClampedToScreen(true) end
     f:Show()
     -- Clickable while it is up: left targets, right dismisses.
     f:EnableMouse(true)
@@ -1069,6 +1083,7 @@ local function LearnUnit(unit)
     local info=PN.Portrait.ReadUnit(unit)
     if info then
         PN.Data.RememberAppearance(name,realm,info)
+        PN.Profiles.RefreshLists()
         if PN.Window and PN.Window.CurrentPlayer() and PN.Data.Key(PN.Window.CurrentPlayer())==key then
             PN.Window.RefreshProfile()
         end
@@ -1076,6 +1091,7 @@ local function LearnUnit(unit)
 end
 
 local function MaybeAlert(unit)
+    if AlertMutedHere() or Plate.AlertPreviewShown() then return end
     local cfg = Settings()
     if cfg.enabled == false then return end
     -- Tracking is per-player and explicit, so it is not gated behind the
@@ -1119,12 +1135,12 @@ local function MaybeAlert(unit)
     local throttle = cfg.alertThrottle or 60
     if lastAlert[key] and (now - lastAlert[key]) < throttle then return end
     lastAlert[key] = now
+    if toast and toast.__threat and toast:IsShown() and toast.__who==name then return end
 
     -- What they are now, against what we wrote down last time.
     local nowLevel = UnitLevel and UnitLevel(unit) or nil
     if nowLevel and nowLevel <= 0 then nowLevel = nil end
-    local rec = PN.Data.Get and PN.Data.Get(name, realm)
-    local seenLevel = rec and rec.level or nil
+    local seenLevel = PN.Profiles.Get(name).level
 
     local icon = PN.Tags and PN.Tags.IconPath
         and PN.Tags.IconPath(tagName) or nil
@@ -1177,17 +1193,14 @@ local function UpdateSoon()
 end
 
 watcher:SetScript("OnEvent", function(_, event, unit)
-    -- Reading a unit's name and class is not protected, so it stays here:
-    -- only the anchoring is deferred.
-    if event == "NAME_PLATE_UNIT_ADDED" and type(unit) == "string" then
-        pcall(LearnUnit, unit)
-        MaybeAlert(unit)
-    elseif event == "UPDATE_MOUSEOVER_UNIT" then
-        pcall(LearnUnit, "mouseover")
-        MaybeAlert("mouseover")
-    elseif event == "PLAYER_TARGET_CHANGED" then
-        pcall(LearnUnit, "target")
-        MaybeAlert("target")
+    if event=="UPDATE_MOUSEOVER_UNIT" then unit="mouseover"
+    elseif event=="PLAYER_TARGET_CHANGED" then unit="target" end
+    if event=="NAME_PLATE_UNIT_REMOVED" then
+        PN.EnemyAlerts.Check(event,unit)
+    elseif type(unit)=="string" then
+        local warned=PN.EnemyAlerts.Check(event,unit)
+        pcall(LearnUnit,unit)
+        if not warned then pcall(MaybeAlert,unit) end
     end
 
     -- The eye over the portrait follows whoever is targeted.

@@ -94,10 +94,12 @@ function Portrait.ReadUnit(unit)
     if okGuild and type(guild)=="string" and guild~="" then info.guild=guild end
     local nearby = unit=="player" or unit=="target" or unit=="mouseover" or unit:match("^nameplate")
     local okVisible,visible=pcall(UnitIsVisible,unit)
-    if (okVisible and visible or not okVisible and nearby) and GetRealZoneText then
-        info.zone=GetRealZoneText()
+    if (okVisible and visible) or (not UnitIsVisible and nearby) then
+        local zone=GetRealZoneText and GetRealZoneText()
+        if not zone or zone=="" then zone=GetZoneText and GetZoneText() end
+        if zone and zone~="" then info.zone=zone end
     end
-    info.lastSeen=time()
+    info.lastSeen=PN.Profiles.Now()
     return info
 end
 

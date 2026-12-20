@@ -311,11 +311,50 @@ local function Build()
     Place(MakeSlider(content, "How many tags at once", "nameplateMaxTags", 1, 6, 1))
 
     BeginCard("Alerts", MARK_ALERT)
+    Place(MakeNote(content, "Nearby enemy players can trigger these warnings without a tag. They appear only when WoW reports the target or stealth ability."))
+    local function WarningRow(kind,label,enabledKey,soundKey)
+        Place(MakeCheckbox(content,label,enabledKey),2)
+        local row=CreateFrame("Frame",nil,content)
+        row:SetSize(CARD_W-24,26)
+        local title=Label(row,"Sound")
+        title:SetPoint("LEFT",row,"LEFT",28,0)
+        local items=PN.AlertSound.Choices()
+        for _,item in ipairs(items) do item.text,item.value=item.label,item.id end
+        local drop=PN.Skin.Dropdown(row,182,items,function(id)
+            Settings()[soundKey]=id
+            if id~="none" then PN.AlertSound.Play(id) end
+        end,"No sound")
+        drop:SetPoint("LEFT",row,"LEFT",78,0)
+        local preview=CreateFrame("Button",nil,row,"UIPanelButtonTemplate")
+        preview:SetSize(82,22)
+        preview:SetPoint("RIGHT",row,"RIGHT",0,0)
+        preview:SetText("Preview")
+        preview:SetScript("OnClick",function() PN.EnemyAlerts.Preview(kind) end)
+        row.Load=function()
+            local selected=Settings()[soundKey]
+            for i,item in ipairs(items) do
+                if item.value==selected then
+                    drop.pnIndex,drop.pnValue,drop.pnText=i,selected,item.text
+                    PN.Skin.DropText(drop,item.text)
+                    break
+                end
+            end
+        end
+        row.drop,row.preview=drop,preview
+        controls[soundKey]=row
+        Place(row,10)
+    end
+    WarningRow("target","Warn when an enemy targets me","alertTargeted","alertTargetSoundId")
+    WarningRow("stealth","Warn when an enemy enters stealth","alertStealth","alertStealthSoundId")
+    Place(MakeCheckbox(content,"Only warn about enemies I track","alertThreatTrackedOnly",
+        "Applies to targeting and stealth warnings only."))
+
+    BeginCard("Tracking and tag alerts", MARK_PLATE)
     Place(MakeCheckbox(content, "Alert me about tagged friendly players", "alertFriendly"))
     Place(MakeAlertList(content, "Friendly tags to alert on:", "alertFriendlyTags"), 12)
     Place(MakeCheckbox(content, "Alert me about tagged enemy players", "alertEnemy"))
     Place(MakeAlertList(content, "Enemy tags to alert on:", "alertEnemyTags"), 12)
-    Place(MakeCheckbox(content, "Play a sound with the alert", "alertSound"))
+    Place(MakeCheckbox(content, "Play a sound for tracking and tag alerts", "alertSound"))
 
     -- WHICH sound, and a way to hear it without waiting for a real
     -- alert -- picking one blind, then logging off to find out, is
@@ -372,6 +411,7 @@ local function Build()
     soundRow:Sync()
     controls.alertSoundRow = soundRow
     Place(soundRow, 10)
+    BeginCard("Timing and position", MARK_ALERT)
     Place(MakeSlider(content, "Seconds before the same player alerts again", "alertThrottle", 5, 300, 5))
     Place(MakeSlider(content, "Seconds the alert stays on screen",
         "alertSeconds", 1, 30, 1))
@@ -383,8 +423,7 @@ local function Build()
         "alertMuteBattleground",
         "The same, for battlegrounds and arenas, where enemy players "
         .. "are constant."))
-    Place(MakeNote(content, "Left click an alert to target them; "
-        .. "right click to put it away."))
+    Place(MakeNote(content, "Left-click to target a visible player when WoW allows it. Right-click to dismiss."))
 
     -- Placing the alert. It is click-through while a fight is on, so
     -- the only way to move it is to put up an example that takes the
@@ -472,7 +511,8 @@ local function Build()
         "The same box as \"tracked by me\" on the guild page."))
 
     BeginCard("Guild", MARK_GUILD)
-    Place(MakeCheckbox(content, "Send guild updates (notes, listings and events)", "guildSync"))
+    Place(MakeCheckbox(content, "Send guild updates, including player sightings", "guildSync",
+        "Share notes, listings, events and available player details. When you see someone with a shared Gate Note, the guild can see their latest known zone even if you have never written a note."))
     Place(MakeCheckbox(content, "Receive guild updates and proposals", "guildSyncReceive",
         "Turn this off to keep your own view fixed. Others can still read what you share."))
     Place(MakeCheckbox(content, "Share my Services listings", "servicesSync"))

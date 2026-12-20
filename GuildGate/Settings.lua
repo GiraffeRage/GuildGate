@@ -30,6 +30,11 @@ local DEFAULTS = {
     -- Alerts
     alertFriendly = false,
     alertEnemy = false,
+    alertTargeted = true,
+    alertStealth = true,
+    alertThreatTrackedOnly = false,
+    alertTargetSoundId = "none",
+    alertStealthSoundId = "none",
     alertFriendlyTags = {},        -- list of tag names to alert on
     alertEnemyTags = {},
     alertSound = true,
@@ -177,8 +182,13 @@ function PN.MyFullName()
         end
     end
     if UnitName then
-        local ok, n = pcall(UnitName, "player")
-        if ok then candidates[#candidates + 1] = n end
+        local ok, n, surname = pcall(UnitName, "player")
+        if ok and type(n)=="string" then
+            if not n:find("[%s%-]") and type(surname)=="string" and surname:match("^[^%s%-]+$") then
+                n=n.." "..surname
+            end
+            candidates[#candidates + 1] = n
+        end
     end
 
     local fallback

@@ -94,16 +94,31 @@ Adjustable: X and Y offsets (negatives included, to fit around whatever UI you r
 
 ## Alerts
 
-Choose tags for friendly players and, separately, for enemies. When someone carrying one appears, you get a raid-warning message, a chat line and an optional sound.
+Right-click the GuildGate minimap button and scroll to **Alerts**. Two local warnings are on by default for nearby enemy players, including those you have never tagged.
 
-Repeats are throttled — by default the same player won't alert again for 60 seconds.
+- **Targeting you!** appears when an enemy targets you or comes into view already targeting you.
+- **Entered stealth** appears when WoW reports Stealth, Vanish, Prowl or Shadowmeld.
+
+Each has a **Sound** menu that starts on **No sound**. Click **Preview** to see the warning with your chosen sound. Click the sample to dismiss it. Choose **Only warn about enemies I track** to limit both warnings to your tracking list.
+
+GuildGate uses readable nameplate, target, focus and mouseover events. WoW can withhold targeting or spell information. A disappearing nameplate alone never triggers a warning. These alerts do not reveal hidden enemies or automatically target anyone.
+
+Under **Tracking and tag alerts**, choose which tags trigger a nearby alert and set its sound separately. **Timing and position** controls the repeat delay, duration, placement and instance mutes. A targeting warning and a stealth warning have separate repeat timers, each 60 seconds by default.
 
 ## Guild sharing
 
-Two independent switches:
+Right-click the minimap button to choose what to send and receive.
 
-- **Share my notes and tags** — what you write reaches guildmates running the addon.
-- **Let guildmates' tags update what I see** — turn this off and your view stays yours. Others can still read what you share; you just stop receiving.
+- **Send guild updates, including player sightings** shares notes, tags, player details, listings and events. Services and Needs also have individual sharing switches.
+- **Receive guild updates and proposals** lets incoming guild messages update your view.
+
+### Shared player details
+
+With GuildGate 3.15.8, anyone who has a shared Gate Note on file can help fill in its missing details. You do not have to write your own note or start tracking the player. For example, one member can supply the portrait and another can supply the guild and level. The same information appears on both note tabs. Search and Players we know use the combined profile too.
+
+The last known zone uses the time someone saw that character. A delayed report can still fill a blank without overwriting a newer location. The date and time beside the zone are local to the viewer. This is the last reported sighting, so the player could have moved since then.
+
+Update participating guildmates to 3.15.8 or later for sightings from members who have never written a note. A sighting alone cannot add a player to the directory, restore a cleared entry or add the observer to the list of authors.
 
 Guildmates' notes live in the **Guild** tab, never mixed into your own. Nothing anyone else writes can overwrite what you wrote.
 
@@ -115,7 +130,7 @@ If [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper) is loaded, GuildGate
 
 Gate Notes show the player's class, level, guild and last known zone when available. GuildGate uses WoW's race portrait and class badge when it knows the character's race and sex. It falls back to a class icon when possible. No custom face image is stored.
 
-When you share a Gate Note or tag, guildmates using 3.15.7 or later can also see the player details on both note tabs. Both sides need the update for this. Old entries can fill in after a new sighting or a sync with an updated author who has the details. Unchanged imported Death Note lines and automatically added tracking tags stay local. Your own edits and tags follow your sharing settings.
+GuildGate can also use dated sightings from Grudgekeeper kill orders for players with existing entries. Unchanged imported Death Note lines and automatically added tracking tags stay local. Your own edits and tags follow your sharing settings.
 
 ## Services
 

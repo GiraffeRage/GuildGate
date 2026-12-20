@@ -49,6 +49,13 @@ local function BuildIndex(db,char,guild,tracked,api)
         Table(guild.wanted),Table(guild.slain),Table(guild.tormentors),Table(guild.board),tracked}) do
         for key,v in pairs(source) do add(key,v) end
     end
+    -- Orders are keyed by order ID. The target and the actual observation
+    -- time are on the order and its nested seen record respectively.
+    for _,order in pairs(Table(guild.orders)) do
+        if type(order)=="table" and type(order.seen)=="table" then
+            add(order.n,order.seen)
+        end
+    end
     for name,entry in pairs(Table(guild.enemyGuilds)) do
         if type(entry)=="string" then add(name,{g=entry}) else add(name,entry) end
     end
@@ -194,11 +201,12 @@ function B.Run(manual)
             local view=Profiles.Get(rec.name,true)
             if rec.classFile then rec.class=view.class end
             if rec.raceFile then rec.race=view.race end
-            Profiles.Send(rec,true)
+            Profiles.Update(key)
         end
     end
     for key,by in pairs(Sync.GuildStore()) do
         if index[key] then
+            if not root.players[key] then Profiles.Update(key) end
             for _,entry in pairs(by) do
                 if entry.source=="grudgekeeper" then
                     entry.profile=entry.profile or {}

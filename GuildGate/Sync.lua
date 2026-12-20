@@ -503,8 +503,14 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
     local store = GuildStore()
     local by = store[key] or {}
     for who,entry in pairs(by) do
-        if Canon(who)==Canon(sender) and ((entry.version or 0)>version
-            or (version>0 and entry.version==version)) then return end
+        if Canon(who)==Canon(sender) then
+            if (entry.version or 0)>version then return end
+            if version>0 and entry.version==version then
+                entry.sharedGuild=PN.NoteRemoval.Guild()
+                PN.Profiles.Offer(key)
+                return
+            end
+        end
     end
     local prior
     for who in pairs(by) do
@@ -519,12 +525,16 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
     end
 
     if note=="" and #tags==0 then
-        if not next(by) then store[key]=nil end
+        if not next(by) then
+            store[key]=nil
+            if not PN.Data.Get(key) then PN.Data.Delete(key);PN.Profiles.Forget(key) end
+        end
         PN.NoteRemoval.Refresh(key,false)
         return
     end
     store[key] = by
     by[sender] = {
+        sharedGuild = PN.NoteRemoval.Guild(),
         profile = prior and prior.profile,
         localProfile = prior and prior.localProfile,
         version = version,
@@ -536,11 +546,12 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
         ts = time(),
     }
     PN.NoteRemoval.Refresh(key,false)
+    PN.Profiles.Offer(key)
 end
 
 local function HandlePayload(sender, kind, body, id)
-    if kind == "H" then
-        PN.Profiles.Receive(sender,body)
+    if kind == "H" or kind == "V" then
+        PN.Profiles.Receive(sender,body,kind=="V")
     elseif kind == "X" then
         PN.NoteRemoval.Receive(sender,body)
     elseif kind == "N" then
@@ -573,6 +584,7 @@ local function HandlePayload(sender, kind, body, id)
         -- to change something, which looked like the feature was broken.
         if Settings().guildSync then
             PN.NoteRemoval.Answer()
+            PN.Profiles.Answer()
             for _, rec in ipairs(PN.Data.All()) do
                 if not PN.Data.IsEmpty(rec) then
                     Sync.BroadcastNote(rec.name, rec.realm)

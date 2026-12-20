@@ -355,16 +355,7 @@ function Data.MergeFirstNames()
                         end
                     end
                 end
-                -- Anything the survivor lacks.
-                for _, field in ipairs({ "guild", "class", "classFile", "race",
-                    "raceFile", "level", "zone", "faction", "sex" }) do
-                    if into[field] == nil and item.rec[field] ~= nil then
-                        into[field] = item.rec[field]
-                    end
-                end
-                if (item.rec.lastSeen or 0) > (into.lastSeen or 0) then
-                    into.lastSeen = item.rec.lastSeen
-                end
+                PN.Profiles.Merge(into,item.rec)
                 players[item.key] = nil
                 merged = merged + 1
             end
@@ -438,15 +429,7 @@ function Data.RepairKeys()
                         end
                     end
                 end
-                for _, field in ipairs({ "guild", "class", "classFile", "race",
-                    "raceFile", "level", "zone", "faction", "sex" }) do
-                    if into[field] == nil and rec[field] ~= nil then
-                        into[field] = rec[field]
-                    end
-                end
-                if (rec.lastSeen or 0) > (into.lastSeen or 0) then
-                    into.lastSeen = rec.lastSeen
-                end
+                PN.Profiles.Merge(into,rec)
                 players[key] = nil
                 merged = merged + 1
             end
@@ -635,15 +618,9 @@ function Data.RecordSighting(name, realm, info)
     -- Only remember people we have actually written something about.
     if not rec then return end
     info = info or {}
-    info.lastSeen=info.lastSeen or time()
-    -- A fresh live sighting wins ties within the same second.
-    for _,field in ipairs({"level","class","classFile","race","raceFile","sex","faction","guild","zone"}) do
-        if info[field] and info[field]~="" and (field~="level" or info.level>0) then
-            rec[field], rec[field.."At"] = info[field],info.lastSeen
-        end
-    end
-    rec.lastSeen=info.lastSeen
-    PN.Profiles.Send(rec,true)
+    info.lastSeen=info.lastSeen or PN.Profiles.Now()
+    PN.Profiles.Merge(rec,info,true)
+    PN.Profiles.Update(name)
 end
 
 --- Appearance learned about somebody we have NOT written anything about yet.
@@ -660,6 +637,7 @@ function Data.RememberAppearance(name, realm, info)
     local key = Data.Key(name, realm)
     if not key or type(info) ~= "table" then return end
 
+    info.lastSeen=info.lastSeen or PN.Profiles.Now()
     local rec = Store().players[key]
     if rec then
         -- A record exists after all: write straight to it.
@@ -675,17 +653,14 @@ function Data.RememberAppearance(name, realm, info)
         for _,entry in pairs(by) do
             if not Data.IsEmpty(entry) then
                 entry.localProfile=entry.localProfile or {}
-                PN.Profiles.Merge(entry.localProfile,info)
+                PN.Profiles.Merge(entry.localProfile,info,true)
             end
         end
     end
     local slot = pending[key] or {}
-    slot.lastSeen=info.lastSeen or time()
-    for _, field in ipairs({ "race", "raceFile", "sex", "class", "classFile",
-                             "level", "faction", "guild", "zone" }) do
-        if info[field] ~= nil then slot[field] = info[field] end
-    end
+    PN.Profiles.Merge(slot,info,true)
     pending[key] = slot
+    if by then PN.Profiles.Update(key) end
 end
 
 --- Fold anything parked for this player into their new record. Called by

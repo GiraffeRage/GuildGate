@@ -11,6 +11,8 @@ local function Guild()
     if guild and guild ~= "" then return (GetRealmName() or "") .. "/" .. guild end
 end
 
+R.Guild = Guild
+
 local function State()
     local db, guild = Data.Store(), Guild()
     if not guild then return end
@@ -161,7 +163,8 @@ local function Clear(s,key,author,stamp,all,localAction,keepDraft)
     -- private work, unrelated guild data or a newer edit.
     local remove = localAction or (all and rec and PN.Settings.Get().guildSync
         and rec.sharedGuild == Guild() and (rec.noteVersion or 0) <= stamp)
-    if remove then Data.Delete(key) end
+    if remove or (not rec and not store[key]) then Data.Delete(key) end
+    if not store[key] and not Data.Get(key) then PN.Profiles.Forget(key) end
     Refresh(key,remove,keepDraft or not localAction)
     return true
 end

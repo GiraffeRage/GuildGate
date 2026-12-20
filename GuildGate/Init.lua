@@ -4,7 +4,7 @@
 
 local ADDON_NAME, PN = ...
 
-PN.VERSION = "3.15.7"
+PN.VERSION = "3.15.9"
 do
     local GetMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     if type(GetMeta) == "function" then
@@ -31,6 +31,7 @@ frame:SetScript("OnEvent", function(_, event)
     -- The roster arriving (or changing) only needs the guild-derived
     -- parts redrawn, not the whole login path re-run.
     if event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE" then
+        PN.Profiles.BindLegacy()
         if PN.GuildTab and PN.GuildTab.RefreshTitle then
             pcall(PN.GuildTab.RefreshTitle)
         end
@@ -116,6 +117,7 @@ frame:SetScript("OnEvent", function(_, event)
         end
     end
     PN.NoteRemoval.Prune()
+    PN.Profiles.BindLegacy()
     PN.GrudgekeeperBridge.Start()
     PN.Search.ApplyButtonSettings()
     PN.GuildTab.Start()
