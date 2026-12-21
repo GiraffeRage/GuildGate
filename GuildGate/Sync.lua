@@ -248,92 +248,109 @@ local msgCounter = 0
 -- The send queue
 -- ---------------------------------------------------------------------------
 --
--- Everything that goes out is queued and drained at a fixed rate rather
--- than sent on the spot.
---
--- This became necessary with relaying. Before, a client only ever sent its
--- own handful of entries, so a burst was small. Now every client answers a
--- login by offering what it knows, and in a 40-person guild one person
--- logging in could have forty clients each dumping their whole list in the
--- same instant. The server rate-limits addon messages (roughly ten a
--- second) and silently drops the rest, or disconnects the sender -- so an
--- unthrottled relay would not merely be rude, it would lose exactly the
--- data it was trying to deliver.
---
--- SEND_INTERVAL is deliberately slower than the server's own limit. There
--- is no hurry: this is calendar data, and arriving over the next half
--- minute is indistinguishable from arriving at once.
-
-local SEND_INTERVAL = 0.25     -- seconds between messages, so 4/sec
-local MAX_QUEUE     = 400      -- beyond this we are malfunctioning, not busy
-
--- Removing the first element makes #queue undefined in Lua 5.1.
--- Keep a tail so a message queued between pump ticks cannot be lost.
-local sendQueue, queueHead, queueTail, sendPump = {}, 1, 0, nil
+-- Queue complete records so a refused part stays ahead of the rest. Count
+-- packets towards capacity, including space for any unfinished record.
+local SEND_INTERVAL, MAX_QUEUE = 0.25, 400
+-- Total retry delay per record stays below the receiver's 60s expiry.
+local RETRY_DELAYS = {1, 2, 4, 8, 12}
+local sendQueue, queueHead, queueTail, reserved = {}, 1, 0, 0
+local sendPump, lastWarning
+local slowUntil = 0
 
 local function RawSendNow(text)
     if not (C_ChatInfo and type(C_ChatInfo.SendAddonMessage) == "function") then return false end
-    if not IsInGuild or not IsInGuild() then return false end
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, "GUILD")
-    local codes = Enum and Enum.SendAddonMessageResult
-    return ok and result ~= false and (not codes or type(result) ~= "number"
-        or result == codes.Success)
+    if not ok or result == false then return false end
+    if type(result) ~= "number" then return true end
+    local codes = Enum and Enum.SendAddonMessageResult or {}
+    return result == (codes.Success or 0),
+        result == (codes.AddonMessageThrottle or 3) or result == (codes.ChannelThrottle or 8)
 end
 
---- How many messages are waiting. Tests and /gg debug read this.
 function Sync.QueueLength()
-    return queueTail - queueHead + 1
+    local current = sendQueue[queueHead]
+    return current and reserved - current.index + 1 or 0
+end
+
+local function FinishRecord(item)
+    reserved = reserved - #item.parts
+    sendQueue[queueHead] = nil
+    queueHead = queueHead + 1
+    if queueHead > queueTail then queueHead, queueTail = 1, 0 end
+end
+
+local function PumpOne()
+    local item = sendQueue[queueHead]
+    if not item then return end
+    -- A player can change guilds or turn off sharing during the wait.
+    local cfg = Settings()
+    if not cfg.guildSync or not IsInGuild or not IsInGuild() or PN.NoteRemoval.Guild() ~= item.guild
+        or (item.kind == "S" and not cfg.servicesSync)
+        or (item.kind == "D" and not cfg.needsSync) then
+        FinishRecord(item)
+        return
+    end
+
+    local now = GetTime()
+    -- A loading screen can outlast the other client's partial record.
+    if item.started and now - item.started > 50 and not item.restarted then
+        item.index, item.started, item.restarted = 1, nil, true
+    end
+    local sent, throttled = RawSendNow(item.parts[item.index])
+    if sent then
+        item.started = item.started or now
+        item.index = item.index + 1
+        if item.index > #item.parts then FinishRecord(item) end
+        return
+    end
+    if throttled then
+        slowUntil = now + 30
+        item.retries = item.retries + 1
+        local delay = RETRY_DELAYS[item.retries]
+        if delay then return delay end
+    end
+
+    -- A permanent refusal or exhausted retry budget must not block later
+    -- records. Skip the rest of this record without sending orphan parts.
+    FinishRecord(item)
+    if (item.kind == "E" or item.kind == "R") and (not lastWarning or now - lastWarning >= 300) then
+        lastWarning = now
+        PN.Print("Calendar update saved locally. GuildGate could not share it this time and will try again on the next guild sync.")
+    end
 end
 
 local function StartPump()
-    if sendPump then return end
-    if type(CreateFrame) ~= "function" then return end
+    if sendPump or type(CreateFrame) ~= "function" then return end
     sendPump = CreateFrame("Frame")
     sendPump.t = 0
     sendPump:SetScript("OnUpdate", function(self, elapsed)
         self.t = self.t + (elapsed or 0)
-        if self.t < SEND_INTERVAL then return end
+        if self.t < (self.delay or SEND_INTERVAL) then return end
         self.t = 0
-        local text = sendQueue[queueHead]
-        if text == nil then
-            -- Empty: reset rather than letting the indices grow forever.
-            sendQueue, queueHead, queueTail = {}, 1, 0
+        if not sendQueue[queueHead] then
+            self.delay = nil
             return
         end
-        sendQueue[queueHead] = nil
-        queueHead = queueHead + 1
-        if not RawSendNow(text) and text:match("^%d+|[ER]|") then
-            local now = time()
-            if not self.warned or now - self.warned > 30 then
-                self.warned = now
-                PN.Print("Calendar sync failed. Your saved events will be shared again on the next guild sync.")
-            end
-        end
+        -- Slow all traffic on this prefix for a while after a throttle.
+        self.delay = PumpOne() or (GetTime() < slowUntil and 1 or SEND_INTERVAL)
     end)
 end
 
---- Drain the queue by hand. Only for tests, which have no OnUpdate.
+--- Offline tests use the same queue logic, stopping at a retry delay.
 function Sync.__Drain(limit)
     local n = 0
-    while sendQueue[queueHead] ~= nil and (not limit or n < limit) do
-        local text = sendQueue[queueHead]
-        sendQueue[queueHead] = nil
-        queueHead = queueHead + 1
-        RawSendNow(text)
+    while sendQueue[queueHead] and (not limit or n < limit) do
         n = n + 1
+        if PumpOne() then break end
     end
-    if sendQueue[queueHead] == nil then sendQueue, queueHead, queueTail = {}, 1, 0 end
     return n
 end
 
-local function RawSend(text)
-    if not IsInGuild or not IsInGuild() then return false end
-    -- A queue this long means something is wrong -- a relay loop, or a
-    -- guild list that has grown past what this transport should carry.
-    -- Dropping is better than spending the next five minutes sending.
-    if (queueTail - queueHead + 1) >= MAX_QUEUE then return false end
+local function Enqueue(kind, parts)
+    if reserved + #parts > MAX_QUEUE then return false end
     queueTail = queueTail + 1
-    sendQueue[queueTail] = text
+    sendQueue[queueTail] = {kind=kind, parts=parts, index=1, retries=0, guild=PN.NoteRemoval.Guild()}
+    reserved = reserved + #parts
     StartPump()
     return true
 end
@@ -349,20 +366,17 @@ local function Send(kind, body, version)
     msgCounter = msgCounter + 1
     local id = version and ("%.0f%04d"):format(version,msgCounter%10000) or tostring(msgCounter)
     local single = header .. (version and id or "0") .. "|1|" .. body
-    if #single <= MAX_BYTES then return RawSend(single) end
+    if #single <= MAX_BYTES then return Enqueue(kind, {single}) end
     local parts = {}
     local i = 1
     while i <= #body do
         parts[#parts + 1] = body:sub(i, i + CHUNK_BODY - 1)
         i = i + CHUNK_BODY
     end
-    if Sync.QueueLength() + #parts > MAX_QUEUE then return false end
     for index, part in ipairs(parts) do
-        if not RawSend(string.format("%d|%s|%s:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part)) then
-            return false
-        end
+        parts[index] = string.format("%d|%s|%s:%d|%d|%s", PROTOCOL, kind, id, index, #parts, part)
     end
-    return true
+    return Enqueue(kind, parts)
 end
 
 Sync.Send = Send
@@ -549,6 +563,38 @@ local function StoreGuildNote(sender, name, realm, note, tagBits, version)
     PN.Profiles.Offer(key)
 end
 
+-- A burst of logins needs just one guild-wide reply. Only combine requests
+-- that arrive before we start the reply, so late arrivals get all parts.
+local pendingAnswer
+local function ScheduleAnswer(full)
+    local guild = PN.NoteRemoval.Guild()
+    if pendingAnswer and pendingAnswer.guild == guild then
+        pendingAnswer.full = pendingAnswer.full or full
+        return
+    end
+    local request = {guild=guild, full=full}
+    pendingAnswer = request
+    Sync.AnswerLater(function()
+        if pendingAnswer ~= request then return end
+        pendingAnswer = nil
+        local cfg = Settings()
+        if not cfg.guildSync or not cfg.guildSyncReceive or guild ~= PN.NoteRemoval.Guild() then return end
+        if not request.full then
+            PN.Calendar.Broadcast()
+            return
+        end
+        -- Give the calendar a chance to go out before long note lists.
+        pcall(PN.Calendar.AnswerQuery)
+        PN.NoteRemoval.Answer()
+        PN.Profiles.Answer()
+        for _, rec in ipairs(PN.Data.All()) do
+            if not PN.Data.IsEmpty(rec) then Sync.BroadcastNote(rec.name, rec.realm) end
+        end
+        pcall(PN.Services.Broadcast)
+        pcall(PN.Needs.Broadcast)
+    end)
+end
+
 local function HandlePayload(sender, kind, body, id)
     if kind == "H" or kind == "V" then
         PN.Profiles.Receive(sender,body,kind=="V")
@@ -569,41 +615,8 @@ local function HandlePayload(sender, kind, body, id)
         local safeNote = Clean(Unesc(note), Sync.LIMITS.note) or ""
         StoreGuildNote(sender, Unesc(name), Unesc(realm), safeNote, tagBits, version)
 
-    elseif kind == "C" then
-        -- Refresh just the calendar when an officer opens the review window.
-        if PN.Calendar and Settings().guildSync then
-            Sync.AnswerLater(PN.Calendar.Broadcast)
-        end
-    elseif kind == "Q" then
-        -- Someone asked what we have. Answer with notes, services and needs,
-        -- each gated by its own setting: a player who shares services but not
-        -- notes should answer about services only.
-        --
-        -- Services and needs answer here as well as on edit. Without this a
-        -- guildmate who logs in after us sees an empty board until we happen
-        -- to change something, which looked like the feature was broken.
-        if Settings().guildSync then
-            PN.NoteRemoval.Answer()
-            PN.Profiles.Answer()
-            for _, rec in ipairs(PN.Data.All()) do
-                if not PN.Data.IsEmpty(rec) then
-                    Sync.BroadcastNote(rec.name, rec.realm)
-                end
-            end
-        end
-        if PN.Services and PN.Services.Broadcast then
-            pcall(PN.Services.Broadcast)
-        end
-        if PN.Needs and PN.Needs.Broadcast then
-            pcall(PN.Needs.Broadcast)
-        end
-        -- Staggered, and relaying. Everyone heard this request at the
-        -- same moment, so answering immediately means everyone answers
-        -- at once with the same data. Waiting a random moment lets the
-        -- first answer suppress the rest (Calendar.ShouldRelay).
-        if PN.Calendar and PN.Calendar.AnswerQuery then
-            Sync.AnswerLater(PN.Calendar.AnswerQuery)
-        end
+    elseif kind == "C" or kind == "Q" then
+        if Settings().guildSync then ScheduleAnswer(kind == "Q") end
 
     elseif kind == "G" then
         -- The guild title setting, sent by an officer. Only an officer may
