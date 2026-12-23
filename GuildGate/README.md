@@ -99,14 +99,16 @@ Adjustable: X and Y offsets (negatives included, to fit around whatever UI you r
 Right-click the GuildGate minimap button and scroll to **Alerts**. Choose **Use quieter alerts** to turn off the initial targeting warning and get a warning only when an enemy targeting you enters stealth or starts a cast. You can adjust each option separately.
 
 - **Warn as soon as an enemy targets me** includes nearby enemies who already have you targeted when you see them.
-- **Warn when an enemy enters stealth** covers Stealth, Vanish, Prowl and Shadowmeld. Check **Only if that enemy is targeting me** to limit these warnings.
+- **Warn when an enemy enters stealth** covers Stealth, Vanish, Druid Prowl, Night Elf Shadowmeld and Mage Invisibility. Check **Only if that enemy is targeting me** to limit these warnings.
 - **Warn if an enemy targeting me starts casting** includes regular casts and channels. The warning shows the spell name and icon when available. The enemy can target you and still cast a spell on someone else.
 
 The first two warnings start enabled. The stealth filter and casting warning start off. Each warning has a separate **Sound** menu set to **No sound** by default. Use **Preview** to see it and hear the selected sound. **Only warn about enemies I track** limits all three warnings to your tracking list.
 
 GuildGate checks the enemy's current target when WoW reports the action. If the game withholds the target, warnings that require a target stay silent. Instant spells without a cast start do not trigger a cast warning. Losing sight of a player alone never triggers a stealth warning.
 
-**Timing and position** controls duration, placement and instance mutes. The repeat delay applies separately to each enemy and type of warning. **Tracking and tag alerts** retain their own settings when you use the preset.
+Outside combat, left-click a live alert to target the displayed player by exact name and ping them. Right-click to dismiss it. If the player has vanished or is out of range, WoW may be unable to target them. The ping requires a living target and is subject to WoW’s ping permissions and cooldown. Previews never target or ping anyone.
+
+**Timing and position** controls duration, placement and instance mutes. The repeat delay applies separately to each enemy and type of warning. Set **Stealth repeat delay** from 3 to 60 seconds in one-second steps. It defaults to 10 seconds and applies to the same enemy using the same stealth ability. The other alert delay is independent. A different stealth ability can warn immediately. A cast and its immediate buff count as one action. **Tracking and tag alerts** retain their own settings when you use the preset.
 
 ## Guild sharing
 

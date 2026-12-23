@@ -8,7 +8,9 @@ local spells = {
     [1784]="Stealth", [1785]="Stealth", [1786]="Stealth", [1787]="Stealth",
     [5215]="Prowl", [6783]="Prowl", [9913]="Prowl",
     [1856]="Vanish", [1857]="Vanish", [11327]="Vanish", [11329]="Vanish",
-    [20580]="Shadowmeld",
+    [20580]="Shadowmeld", -- active Night Elf racial, never the passive
+    [66]="Lesser Invisibility", [885]="Invisibility", [10228]="Greater Invisibility",
+    [16380]="Greater Invisibility", [32612]="Invisibility", [110959]="Greater Invisibility",
 }
 local soundKeys = {target="alertTargetSoundId",stealth="alertStealthSoundId",cast="alertCastSoundId"}
 local icons = {
@@ -27,12 +29,41 @@ local function Read(fn,...)
     if ok and not Secret(value) then return value end
 end
 
-local function Enemy(unit)
+-- Some builds report the effect under a different ID from the cast.
+-- Match only the full spell name. Detect Invisibility and the passive
+-- Shadowmeld bonus must never count as entering stealth.
+local invisibility = {["Invisibility"]=true, ["Lesser Invisibility"]=true, ["Greater Invisibility"]=true}
+local function HiddenSpell(id, name)
+    if Secret(id) then return end
+    if spells[id] then return spells[id] end
+    if Secret(name) then return end
+    if invisibility[name] then return name end
+end
+
+local function CastSpell(id)
+    if Secret(id) or type(id)~="number" then return end
+    if spells[id] then return spells[id] end
+    return HiddenSpell(id, Read(C_Spell and C_Spell.GetSpellName,id))
+end
+
+local function Enemy(unit, previous, hiding)
     if not Read(UnitIsPlayer,unit) or Read(UnitIsUnit,unit,"player") then return end
     if Read(UnitIsDeadOrGhost,unit) or Read(UnitIsFriend,"player",unit) then return end
-    if not (Read(UnitIsEnemy,"player",unit) or Read(UnitCanAttack,"player",unit)) then return end
+    -- A hidden player can stop being attackable before the aura update.
+    -- Only retain hostility for the very same, still-present nameplate.
+    if not (Read(UnitIsEnemy,"player",unit) or Read(UnitCanAttack,"player",unit)) then
+        if not (hiding and previous and previous.guid and unit:match("^nameplate")
+            and Read(UnitGUID,unit)==previous.guid) then return end
+    end
     local ok,first,last=pcall(UnitName,unit)
-    if not ok or Secret(first) or Secret(last) or type(first)~="string" or first=="" then return end
+    if not ok or Secret(first) or Secret(last) then return end
+    -- The last visible name is safe to reuse only with a matching GUID.
+    if not first or first=="" or first==UNKNOWNOBJECT or first==UNKNOWN then
+        if hiding and previous and previous.guid and unit:match("^nameplate")
+            and Read(UnitGUID,unit)==previous.guid then return previous.key,previous.name end
+        return
+    end
+    if type(first)~="string" then return end
     if not first:find("[%s%-]") and type(last)=="string" and last:match("^[^%s%-]+$") then
         first=first.." "..last
     end
@@ -62,6 +93,7 @@ end
 local function AlertLabel(kind,spell)
     if kind=="target" then return "Targeting you!" end
     if kind=="cast" then return spell end
+    if invisibility[spell] then return "Used "..spell end
     return "Entered stealth"..(spell and spell~="Stealth" and " ("..spell..")" or "")
 end
 
@@ -85,7 +117,7 @@ local function Warn(kind,name,level,spell,sample,icon)
         elseif kind=="cast" then
             PN.Print(name.." is "..label:sub(1,1):lower()..label:sub(2).." while targeting you.")
         else
-            PN.Print(name.." entered stealth"..(spell=="Stealth" and "." or " ("..spell..")."))
+            PN.Print(name.." "..label:sub(1,1):lower()..label:sub(2)..".")
         end
     end
     local cfg=PN.Settings.Get()
@@ -121,33 +153,61 @@ local function State(key,now)
 end
 
 local function Notify(s,kind,unit,name,spell,now,cfg,icon)
-    if s[kind] and now-s[kind]<(tonumber(cfg.alertThrottle) or 60) then return false end
+    -- Repeat delay is per ability. A Prowl must not suppress a later
+    -- Shadowmeld. Vanish and the immediate Stealth buff are one action.
+    local key=kind
+    local repeatDelay=tonumber(cfg.alertThrottle) or 60
+    if kind=="stealth" then
+        repeatDelay=PN.Settings.StealthDelay(cfg.alertStealthThrottle)
+        key=invisibility[spell] and "Invisibility" or spell
+        if (spell=="Vanish" or spell=="Stealth") and s.rogueAt and now-s.rogueAt<2 then return false end
+    end
+    if s[key] and now-s[key]<repeatDelay then return false end
     local level=Read(UnitLevel,unit)
     if type(level)~="number" or level<=0 then level=nil end
     if Warn(kind,name,level,spell,false,icon) then
-        s[kind]=now
+        s[key]=now
+        if spell=="Vanish" or spell=="Stealth" then s.rogueAt=now end
         return true
     end
 end
 
 local function AuraSpell(aura)
     if Secret(aura) or type(aura)~="table" then return end
-    local id=aura.spellId
-    if not Secret(id) then return spells[id] end
+    return HiddenSpell(aura.spellId,aura.name)
 end
 
--- On initial sight, establish a baseline. Only a new aura or a confirmed
--- successful cast is an entry into stealth. Never infer it from plate loss.
+-- Ignore an unreadable slot without losing a later readable buff. An
+-- incomplete scan can confirm a positive, but cannot establish removal.
 local function Scan(unit)
     local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     if not get then return end
-    for i=1,40 do
+    local incomplete=false
+    for i=1,80 do
         local ok,aura=pcall(get,unit,i,"HELPFUL")
-        if not ok or Secret(aura) then return end
-        if not aura then return false end
-        if Secret(aura.spellId) then return end
-        local spell=AuraSpell(aura)
-        if spell then return spell end
+        if not ok then return end
+        if Secret(aura) then
+            incomplete=true
+        elseif not aura then
+            if not incomplete then return false end
+            return
+        elseif Secret(aura.spellId) then
+            incomplete=true
+        else
+            local spell=AuraSpell(aura)
+            if spell then return spell end
+        end
+    end
+end
+
+local function UpdatedSpell(unit,info)
+    local get=C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID
+    if not get or Secret(info.updatedAuraInstanceIDs) or not info.updatedAuraInstanceIDs then return end
+    for _,instance in ipairs(info.updatedAuraInstanceIDs) do
+        if not Secret(instance) then
+            local spell=AuraSpell(Read(get,unit,instance))
+            if spell then return spell end
+        end
     end
 end
 
@@ -161,16 +221,17 @@ local function Detect(event,unit,info,id)
     if event=="NAME_PLATE_UNIT_REMOVED" then units[unit]=nil; return end
     local cfg=GuildGateDB and GuildGateDB.settings or PN.Settings.Get()
     if not cfg.enabled or not (cfg.alertTargeted or cfg.alertStealth or cfg.alertCastTargeted) then return end
-    local spell,scan
+    local spell,scan,updated
+    local previous=units[unit]
     local channel=event=="UNIT_SPELLCAST_CHANNEL_START"
     local casting=channel or event=="UNIT_SPELLCAST_START"
     if casting then
         if not cfg.alertCastTargeted then return end
         -- Stealth abilities use the successful cast/aura path only.
-        if not Secret(id) and spells[id] then return end
+        if CastSpell(id) then return end
     elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
         if not cfg.alertStealth or Secret(id) then return end
-        spell=spells[id]
+        spell=CastSpell(id)
         if not spell then return end
     elseif event=="UNIT_AURA" then
         if not cfg.alertStealth or Secret(info) then return end
@@ -181,25 +242,38 @@ local function Detect(event,unit,info,id)
             end
         end
         if not spell then
-            -- Ignore unrelated changes. With a delta update, only a
-            -- previously active stealth aura needs a removal check.
-            if info and not info.isFullUpdate and not info.updatedAuraInstanceIDs then
-                local previous=players[units[unit]]
-                if not (info.removedAuraInstanceIDs and previous and previous.hidden) then return end
+            if info and not info.isFullUpdate then
+                if info.updatedAuraInstanceIDs then
+                    updated=UpdatedSpell(unit,info)
+                else
+                    local state=previous and players[previous.key]
+                    if not (info.removedAuraInstanceIDs and state and state.hidden) then return end
+                end
             end
             scan=true
         end
     elseif event=="UNIT_TARGET" and not cfg.alertTargeted then return end
 
     if PN.Plate.AlertPreviewShown() or PN.Plate.AlertMutedHere() then return end
-    local key,name=Enemy(unit)
-    if not key then units[unit]=nil;return end
+    local key,name=Enemy(unit,previous,spell or scan)
+    if not key then
+        -- A transient loss of attackability can arrive just before the
+        -- successful stealth cast. Retain only the same readable plate.
+        if not (previous and previous.guid and unit:match("^nameplate")
+            and Read(UnitGUID,unit)==previous.guid) then units[unit]=nil end
+        return
+    end
     if cfg.alertThreatTrackedOnly and not PN.Tracking.Is(name) then return end
-    -- Vanish can hide the model during the cast event itself. Accept a
-    -- positive spell signal for the same nearby unit until its plate goes.
-    local known=units[unit]==key
-    if UnitIsVisible and not Read(UnitIsVisible,unit) and not (known and spell and unit:match('^nameplate')) then return end
-    units[unit]=key
+    local known=previous and previous.key==key
+    local guid=Read(UnitGUID,unit)
+    if known and guid and previous.guid and guid~=previous.guid then known=false end
+    -- A confirmed cast or a readable aura transition can arrive after the
+    -- model fades. A lost nameplate, by itself, is never a stealth signal.
+    if UnitIsVisible and not Read(UnitIsVisible,unit) then
+        if not (known and (spell or scan) and unit:match("^nameplate")) then return end
+    elseif not known or (guid and not previous.guid) then
+        units[unit]={key=key,guid=guid,name=name}
+    end
     local now=GetTime()
     local s=State(key,now)
     if casting then
@@ -208,14 +282,14 @@ local function Detect(event,unit,info,id)
         return Notify(s,"cast",unit,name,label,now,cfg,icon)
     end
     if cfg.alertStealth and (scan or (not known and not spell)) then
-        local found=Scan(unit)
+        local found=updated or Scan(unit)
         if found~=nil then
-            if scan and found and s.hidden==false then spell=found end
-            s.hidden=not not found
+            if scan and known and found and s.hidden~=nil and found~=s.hidden then spell=found end
+            s.hidden=found
         end
     end
     if spell then
-        s.hidden=true
+        s.hidden=spell
         if cfg.alertStealthTargetOnly and not TargetingMe(unit) then return end
         return Notify(s,"stealth",unit,name,spell,now,cfg)
     end

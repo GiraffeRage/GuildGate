@@ -379,7 +379,60 @@ local function DressToast(toast, tourBorder)
     toast.tag:SetTextColor(0.62, 0.60, 0.55)
 end
 
-local toast
+local toast, alertClick
+
+-- The game executes the macro only on the player's left-button release.
+-- Use an exact name, never a first-name fallback or an old target. Names
+-- are data, so reject macro syntax, line breaks and unexpected punctuation.
+local function AlertMacro(name, hadTarget)
+    if type(name) ~= "string" or #name > 64
+        or not name:match("^[%a\128-\255][%a\128-\255 '%-]*$") then return end
+    return "/stopmacro [combat]\n/cleartarget\n/targetexact " .. name
+        .. "\n/ping [@target,exists,nodead]"
+        .. (hadTarget and "\n/targetlasttarget [noexists]" or "")
+end
+
+local function UpdateAlertClick()
+    if InCombatLockdown() then return end
+    if alertClick then
+        alertClick:Hide()
+        alertClick:SetAttribute("macrotext1", nil)
+    end
+    if not toast or not toast:IsVisible() or toast.__preview or toast.__sample then return end
+    local macro = AlertMacro(toast.__who)
+    if not macro then return end
+
+    -- Use a UIParent sibling. Anchoring a protected button to the changing
+    -- alert would also lock its text, size and timeout during combat.
+    if not alertClick then
+        alertClick = CreateFrame("Button", "GuildGateAlertClick", UIParent, "SecureActionButtonTemplate")
+        alertClick:Hide()
+        alertClick:SetFrameStrata("HIGH")
+        alertClick:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        alertClick:SetAttribute("type1", "macro")
+        -- If the enemy has already disappeared, the conditional ping
+        -- does nothing. Try to restore only a target the player actually had.
+        alertClick:SetScript("PreClick", function(self, button)
+            if button ~= "LeftButton" or InCombatLockdown() then return end
+            self:SetAttribute("macrotext1", AlertMacro(toast.__who, UnitExists("target")))
+        end)
+        alertClick:SetScript("PostClick", function(_, button)
+            if button == "RightButton" then toast:Hide() end
+        end)
+        -- No automatic show on leaving combat. Recheck the current alert first.
+        RegisterStateDriver(alertClick, "visibility", "[combat] hide")
+    end
+    local x, y = toast:GetCenter()
+    if not x or not y then return end
+    alertClick:ClearAllPoints()
+    local over = toast.badge:GetWidth() * (1 / RING_HOLE - 1) * 0.5
+    alertClick:SetSize(toast:GetWidth()+over, toast:GetHeight()+2*over)
+    alertClick:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x-over*0.5, y)
+    alertClick:SetFrameLevel(toast.badge:GetFrameLevel()+2)
+    alertClick:SetAttribute("macrotext1", macro)
+    alertClick:Show()
+end
+
 local function EnsureToast()
     if toast then return toast end
 
@@ -402,12 +455,13 @@ local function EnsureToast()
         toast:SetPoint("TOP", UIParent, "TOP", 0, -140)
     end
 
-    -- Draggable. The alert is normally click-through, so the mouse is
-    -- only enabled while the preview is up (see Plate.SetAlertPreview)
-    -- -- otherwise it would swallow clicks in the middle of a fight.
-    -- Left click targets them, right click puts the alert away. The
-    -- mouse is only live while the preview is up or an alert is on
-    -- screen, so this never eats a click in open play.
+    toast:SetScript("OnHide", UpdateAlertClick)
+    toast:SetScript("OnShow", UpdateAlertClick)
+    toast:RegisterEvent("PLAYER_REGEN_ENABLED")
+    toast:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    toast:RegisterEvent("UI_SCALE_CHANGED")
+    toast:SetScript("OnEvent", UpdateAlertClick)
+    -- Only live, actionable alerts have a secure button over them.
     toast:SetScript("OnMouseUp", function(self, button)
         if self.__preview then
             Plate.SetAlertPreview(false)
@@ -420,21 +474,18 @@ local function EnsureToast()
             self:Hide()
             return
         end
-        -- TargetByName is protected in combat on some builds, so a
-        -- refusal must not throw out of a click handler.
-        if self.__who and self.__who ~= "" and TargetByName then
-            pcall(TargetByName, self.__who, true)
-            -- ...and ping them, so the rest of the group sees where
-            -- they are rather than only the clicker.
-            local ok,actual=pcall(PN.Data.UnitFullName,"target")
-            if ok and actual and PN.Data.Key(actual)==PN.Data.Key(self.__who) then Plate.PingTarget() end
+        if button == "LeftButton" and InCombatLockdown() then
+            PN.Print("WoW locks alert targeting in combat. Select the player and ping manually.")
         end
     end)
 
     toast:SetMovable(true)
     toast:RegisterForDrag("LeftButton")
-    toast:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    toast:SetScript("OnDragStart", function(self)
+        if self.__preview then self:StartMoving() end
+    end)
     toast:SetScript("OnDragStop", function(self)
+        if not self.__preview then return end
         self:StopMovingOrSizing()
         local point, _, _, x, y = self:GetPoint()
         local store = Settings()
@@ -468,39 +519,6 @@ end
 --- reachable from inside a real alert.
 Plate.AlertMutedHere = AlertMutedHere
 Plate.__AlertMutedHere = AlertMutedHere
-
---- Ping the current target.
----
---- /ping is served by this server, not by an addon or a documented
---- API, so the macro the player would type is the known-working
---- path: "/ping [@target]". C_Ping exists on this build but nothing
---- here calls it, so its shape is unverified -- it is tried first
---- and the chat command is the fallback that actually works.
----
---- Returns true when something was sent, so a test can tell a real
---- ping from a silent no-op.
-function Plate.PingTarget()
-    if not UnitExists or not UnitExists("target") then return false end
-
-    -- Unverified on this build: try it, but never depend on it.
-    if C_Ping and type(C_Ping.PingUnit) == "function" then
-        if pcall(C_Ping.PingUnit, "target") then return true end
-    end
-
-    -- The macro the player uses. Running it needs the chat edit box,
-    -- since the command is the server's and has no Lua entry point.
-    local box = DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox
-    if box and box.SetText and ChatEdit_SendText then
-        local ok = pcall(function()
-            box:SetText("/ping [@target]")
-            ChatEdit_SendText(box, 0)
-            box:SetText("")
-        end)
-        if ok then return true end
-    end
-    return false
-end
-
 
 local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     if iconPath and f.badge and f.badge.art then
@@ -607,8 +625,7 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     if sample then f.__who=nil end
     PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
     if f.SetClampedToScreen then f:SetClampedToScreen(true) end
-    f:Show()
-    -- Clickable while it is up: left targets, right dismisses.
+    if f:IsShown() then UpdateAlertClick() else f:Show() end
     f:EnableMouse(true)
 
     -- The preview stays until the player clicks it away; a real alert

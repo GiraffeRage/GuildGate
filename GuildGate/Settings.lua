@@ -42,7 +42,8 @@ local DEFAULTS = {
     alertEnemyTags = {},
     alertSound = true,
     alertSoundId = "raidwarning",  -- which one; see AlertSound.SOUNDS
-    alertThrottle = 60,            -- seconds before the same player alerts again
+    alertThrottle = 60,            -- tracking, targeting and casting
+    alertStealthThrottle = 10,     -- per enemy and stealth ability
     alertSeconds = 5,              -- how long the alert stays before fading
 
     -- Quiet where the alert would only be noise. Both ON by default:
@@ -140,6 +141,11 @@ local function ApplyDefaults(target, defaults)
             ApplyDefaults(target[key], value)
         end
     end
+end
+
+function Settings.StealthDelay(value)
+    local seconds = tonumber(value) or DEFAULTS.alertStealthThrottle
+    return math.max(3, math.min(60, math.floor(seconds + 0.5)))
 end
 
 function Settings.Get()

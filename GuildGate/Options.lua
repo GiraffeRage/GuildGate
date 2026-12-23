@@ -64,7 +64,7 @@ local function MakeCheckbox(parent, label, key, tip)
     return cb
 end
 
-local function MakeSlider(parent, label, key, minV, maxV, step)
+local function MakeSlider(parent, label, key, minV, maxV, step, normalize)
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(CARD_W - 24, 46)
 
@@ -88,29 +88,31 @@ local function MakeSlider(parent, label, key, minV, maxV, step)
     box:SetNumeric(false)        -- negatives must be typeable
 
     local busy = false
-    local function Apply(v, fromBox)
+    local function Apply(v)
         if busy then return end
         busy = true
-        v = math.max(minV, math.min(maxV, v))
+        v = normalize and normalize(v) or math.max(minV, math.min(maxV, v))
         Settings()[key] = v
         slider:SetValue(v)
-        if not fromBox then box:SetText(tostring(math.floor(v * 100 + 0.5) / 100)) end
+        box:SetText(tostring(math.floor(v * 100 + 0.5) / 100))
         Refresh()
         busy = false
     end
 
-    slider:SetScript("OnValueChanged", function(_, v) Apply(v, false) end)
+    slider:SetScript("OnValueChanged", function(_, v) Apply(v) end)
     box:SetScript("OnEnterPressed", function(self)
         local v = tonumber(self:GetText())
-        if v then Apply(v, true) end
+        if v then Apply(v) else holder.Load() end
         self:ClearFocus()
     end)
     box:SetScript("OnEscapePressed", function(self)
-        self:SetText(tostring(Settings()[key] or 0)); self:ClearFocus()
+        holder.Load(); self:ClearFocus()
     end)
 
+    holder.slider, holder.box = slider, box
     holder.Load = function()
         local v = Settings()[key] or minV
+        if normalize then v = normalize(v) end
         busy = true
         slider:SetValue(math.max(minV, math.min(maxV, v)))
         box:SetText(tostring(math.floor(v * 100 + 0.5) / 100))
@@ -326,7 +328,8 @@ local function Build()
     controls.quietAlerts=Place(quiet,4)
     Place(MakeNote(content, "This preset warns only when an enemy targeting you enters stealth or starts a cast. You can adjust each option below."))
     local function WarningRow(kind,label,enabledKey,soundKey)
-        local toggle=Place(MakeCheckbox(content,label,enabledKey),2)
+        local tip=kind=="stealth" and "Includes Stealth, Vanish, Cat Form Prowl, Shadowmeld and Invisibility. Set the repeat delay for each ability under Timing and position."
+        local toggle=Place(MakeCheckbox(content,label,enabledKey,tip),2)
         controls[enabledKey]=toggle
         if kind=="stealth" then
             local filter=MakeCheckbox(content,"Only if that enemy is targeting me","alertStealthTargetOnly",
@@ -453,7 +456,10 @@ local function Build()
     controls.alertSoundRow = soundRow
     Place(soundRow, 10)
     BeginCard("Timing and position", MARK_ALERT)
-    Place(MakeSlider(content, "Seconds before the same player alerts again", "alertThrottle", 5, 300, 5))
+    controls.alertStealthThrottle = Place(MakeSlider(content, "Stealth repeat delay (3-60 seconds)",
+        "alertStealthThrottle", 3, 60, 1, PN.Settings.StealthDelay))
+    Place(MakeNote(content, "Applies to the same enemy using the same ability. A different ability can warn immediately."))
+    Place(MakeSlider(content, "Other alert repeat delay (seconds)", "alertThrottle", 5, 300, 5))
     Place(MakeSlider(content, "Seconds the alert stays on screen",
         "alertSeconds", 1, 30, 1))
     Place(MakeCheckbox(content, "Quiet in dungeons and raids",
@@ -464,11 +470,9 @@ local function Build()
         "alertMuteBattleground",
         "The same, for battlegrounds and arenas, where enemy players "
         .. "are constant."))
-    Place(MakeNote(content, "Left-click to target a visible player when WoW allows it. Right-click to dismiss."))
+    Place(MakeNote(content, "Outside combat, left-click a live alert to target and ping a visible player. Right-click to dismiss. Previews never target anyone."))
 
-    -- Placing the alert. It is click-through while a fight is on, so
-    -- the only way to move it is to put up an example that takes the
-    -- mouse; clicking the example puts it away again.
+    -- The positioning example is draggable. Live alerts stay put.
     local moveBtn = CreateFrame("Button", nil, content,
         "UIPanelButtonTemplate")
     moveBtn:SetSize(210, 22)
