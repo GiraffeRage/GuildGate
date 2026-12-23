@@ -392,6 +392,8 @@ local function AlertMacro(name, hadTarget)
         .. (hadTarget and "\n/targetlasttarget [noexists]" or "")
 end
 
+Plate.AlertMacro = AlertMacro
+
 local function UpdateAlertClick()
     if InCombatLockdown() then return end
     if alertClick then

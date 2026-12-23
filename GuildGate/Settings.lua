@@ -30,6 +30,7 @@ local DEFAULTS = {
     -- Alerts
     alertFriendly = false,
     alertEnemy = false,
+    showNearbyEnemies = true,
     alertTargeted = true,
     alertStealth = true,
     alertStealthTargetOnly = false,

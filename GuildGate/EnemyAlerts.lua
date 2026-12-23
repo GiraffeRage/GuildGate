@@ -72,6 +72,12 @@ local function Enemy(unit, previous, hiding)
     return key,name
 end
 
+-- The nearby list uses the live checks only, without stealth history.
+function Alerts.VisibleEnemy(unit)
+    if UnitIsVisible and not Read(UnitIsVisible,unit) then return end
+    return Enemy(unit)
+end
+
 -- Test the particular enemy at the instant of the action. A cached
 -- target, or another enemy looking at the player, cannot qualify it.
 local function TargetingMe(unit)

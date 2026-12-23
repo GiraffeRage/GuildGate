@@ -94,6 +94,12 @@ Tagged players show their tags under the nameplate while targeted — or under t
 
 Adjustable: X and Y offsets (negatives included, to fit around whatever UI you run), size, and how many tags show at once.
 
+## Nearby enemy players
+
+The compact list shows each hostile player with a visible nameplate, including their class icon, class and level when available. Enable enemy player nameplates in WoW for the best coverage. The list works independently of tracking, stays silent and hides when empty. It respects your dungeon, raid, battleground and arena mutes.
+
+Drag the header to move it. GuildGate remembers the position. Scroll if more than eight players are nearby. Outside combat, left-click a row to target and ping that player when WoW allows it. Right-click the minimap icon and uncheck **Show nearby enemy players** to turn off the list.
+
 ## Alerts
 
 Right-click the GuildGate minimap button and scroll to **Alerts**. Choose **Use quieter alerts** to turn off the initial targeting warning and get a warning only when an enemy targeting you enters stealth or starts a cast. You can adjust each option separately.

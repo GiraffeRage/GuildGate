@@ -455,6 +455,10 @@ local function Build()
     soundRow:Sync()
     controls.alertSoundRow = soundRow
     Place(soundRow, 10)
+    BeginCard("Nearby enemy players", MARK_ALERT)
+    controls.showNearbyEnemies = Place(MakeCheckbox(content, "Show nearby enemy players", "showNearbyEnemies"))
+    controls.showNearbyEnemies:HookScript("OnClick", function() PN.Nearby.Refresh() end)
+    Place(MakeNote(content, "Drag the list by its header to move it. Scroll to see more players. Outside combat, left-click a row to target and ping. The list follows your instance mutes."))
     BeginCard("Timing and position", MARK_ALERT)
     controls.alertStealthThrottle = Place(MakeSlider(content, "Stealth repeat delay (3-60 seconds)",
         "alertStealthThrottle", 3, 60, 1, PN.Settings.StealthDelay))
