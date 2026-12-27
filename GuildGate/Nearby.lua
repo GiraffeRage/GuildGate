@@ -1,11 +1,18 @@
--- A local view of visible hostile players. No notes, sync or alert timers.
+-- Local sightings only. Never write a remembered row to a note or guild sync.
 local _, PN = ...
 local Nearby = {}
 PN.Nearby = Nearby
 
 local WIDTH, HEADER, ROW, LIMIT = 232, 26, 36, 8
 local panel, offset, entries = nil, 0, {}
-local plates = {}
+local plates, sightings, friendly = {}, {}, {}
+local RECENT = 10
+local away = false
+local function Read(fn,...)
+    if not fn then return end
+    local ok,v=pcall(fn,...)
+    if ok and not (issecretvalue and issecretvalue(v)) then return v end
+end
 local dirty, elapsed = false, 0
 local function Secret(v) return issecretvalue and issecretvalue(v) end
 local function IsPlate(unit)
@@ -27,7 +34,9 @@ local function Inspect(unit)
         local ok, n = pcall(UnitLevel,unit)
         if ok and not Secret(n) and type(n)=="number" and n>0 and n<1000 then level=n end
     end
+    local guid=Read(UnitGUID,unit)
     return {unit=unit,key=key,name=name,token=token,level=level,
+        guid=type(guid)=="string" and guid or nil,
         class=class or (token and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or "Unknown class"}
 end
 
@@ -61,7 +70,7 @@ local function ClickArea(row)
     if InCombatLockdown() then return end
     local b=row.click
     local e=row.entry
-    local macro=e and PN.Plate.AlertMacro(e.name)
+    local macro=e and e.unit and PN.Plate.AlertMacro(e.name)
     local x,y=row:GetCenter()
     if not macro or panel.dragging or not x or not y or not row:IsVisible() then
         if b then b:Hide(); b:SetAttribute("macrotext1",nil) end
@@ -74,6 +83,7 @@ local function ClickArea(row)
         b:SetFrameStrata("MEDIUM")
         b:SetFrameLevel(row:GetFrameLevel()+2)
         b:RegisterForClicks("LeftButtonUp")
+        b:SetAttribute("useOnKeyDown",false)
         b:SetAttribute("type1","macro")
         b:SetSize(WIDTH,ROW-1)
         b:EnableMouseWheel(true)
@@ -85,7 +95,9 @@ local function ClickArea(row)
             if InCombatLockdown() or button~="LeftButton" then return end
             local current=row.entry
             local ok,key=pcall(PN.EnemyAlerts.VisibleEnemy,current and current.unit)
-            local valid=current and plates[current.unit] and ok and key==current.key and key==self.pressedKey
+            local valid=current and current.unit and ok and key==current.key and key==self.pressedKey
+                and (not IsPlate(current.unit) or plates[current.unit])
+                and (not current.guid or Read(UnitGUID,current.unit)==current.guid)
             self.pressedKey=nil
             self:SetAttribute("macrotext1",valid and PN.Plate.AlertMacro(current.name,UnitExists("target")) or nil)
         end)
@@ -192,7 +204,8 @@ function Nearby.Draw()
         row.entry=e
         if e then
             row.name:SetText(e.name)
-            row.class:SetText(e.class)
+            row.class:SetText((e.unit or e.report) and e.class or (e.class.."  -  Last seen"))
+            row:SetAlpha(e.unit and 1 or .65)
             local r,g,b=PN.Tags.ClassColor(e.token)
             row.class:SetTextColor(r or .8,g or .8,b or .8)
             row.level:SetText(e.level and ("Lv "..e.level) or "Lv ??")
@@ -204,25 +217,138 @@ function Nearby.Draw()
     ArrangeClicks()
 end
 
-function Nearby.Refresh(force)
-    dirty, elapsed=false,0
-    local cfg=PN.Settings.Get()
-    local nextList, seen={},{}
-    if cfg.enabled and cfg.showNearbyEnemies and not PN.Plate.AlertMutedHere() then
-        for unit in pairs(plates) do
-            local ok,e=pcall(Inspect,unit)
-            if ok and e and not seen[e.key] then
-                seen[e.key]=true
-                nextList[#nextList+1]=e
+-- Unit tokens are aliases and can be recycled. Rebuild the live set
+-- every pass, then keep only a short, non-interactive last-seen row.
+local direct={"target","focus","mouseover","softenemy","pettarget","targettarget",
+    "focustarget","mouseovertarget"}
+local party,raid,arena,partyPet,raidPet={},{},{},{},{}
+for i=1,4 do party[i]="party"..i.."target"; partyPet[i]="partypet"..i.."target" end
+for i=1,40 do raid[i]="raid"..i.."target"; raidPet[i]="raidpet"..i.."target" end
+for i=1,5 do arena[i]="arena"..i end
+
+local function ScanUnits(now,cfg)
+    local live,checked,friends,checkedMobs={},{},{},{}
+    local function visit(unit,followNpc)
+        if checked[unit] or (not IsPlate(unit) and not Read(UnitExists,unit)) then return end
+        if not PN.EnemyAlerts.IsSource(unit) then return end
+        checked[unit]=true
+        local ok,e=pcall(Inspect,unit)
+        if not ok then return end
+        if not e then
+            if cfg.alertPet and (IsPlate(unit) or unit=="target" or unit=="focus" or unit=="mouseover") then
+                PN.Awareness.Pet(unit)
+            end
+            -- Several raid members often fight the same mob. Check its
+            -- victim once per scan, and stop after that one extra target.
+            local player=Read(UnitIsPlayer,unit)
+            if followNpc and player==false then
+                local guid=Read(UnitGUID,unit)
+                if not guid or not checkedMobs[guid] then
+                    local victim=unit.."target"
+                    if Read(UnitExists,victim) then
+                        visit(victim)
+                        if guid and Read(UnitIsVisible,victim) then checkedMobs[guid]=true end
+                    end
+                end
+            end
+            -- Keep friendly tracking separate from the hostile list.
+            if not IsPlate(unit) and player and Read(UnitIsVisible,unit)
+                and Read(UnitIsFriend,"player",unit) and not Read(UnitIsDeadOrGhost,unit)
+                and not Read(UnitIsUnit,unit,"player") then
+                local name=Read(PN.Data.UnitFullName,unit)
+                if name and not friends[name] then
+                    friends[name]=true
+                    if not friendly[name] then PN.Plate.AlertSighting(unit) end
+                end
+            end
+            return
+        end
+        if live[e.key] then return end
+        live[e.key]=e
+        local old=sightings[e.key]
+        e.at=now
+        local warned=PN.EnemyAlerts.Check("OBSERVE",unit,e)
+        e.warned=warned
+        if not warned and (not old or old.pending) then
+            PN.Plate.AlertSighting(unit,e.name)
+        end
+    end
+    for unit in pairs(plates) do visit(unit) end
+    for unit in pairs(plates) do visit(unit.."target") end
+    for _,unit in ipairs(direct) do
+        visit(unit,unit=="softenemy" or unit=="pettarget")
+    end
+    local size=Read(GetNumGroupMembers) or 0
+    local inRaid=Read(IsInRaid)
+    local group,pets=inRaid and raid or party,inRaid and raidPet or partyPet
+    for i=1,math.min(size,#group) do visit(group[i],true);visit(pets[i],true) end
+    for i=1,5 do visit("boss"..i.."target") end
+    if Read(IsActiveBattlefieldArena) then
+        for _,unit in ipairs(arena) do visit(unit) end
+    end
+    for key,old in pairs(sightings) do
+        if not live[key] and now-old.at<RECENT then
+            -- A GUID lookup is only a hint. Require a live, matching local
+            -- unit before using it. A past sighting can never fire an alert.
+            local alias=old.guid and Read(UnitTokenFromGUID,old.guid)
+            if alias and PN.EnemyAlerts.IsSource(alias) and Read(UnitGUID,alias)==old.guid then
+                if IsPlate(alias) and Read(UnitExists,alias) then plates[alias]=true end
+                visit(alias)
+            else
+                alias=nil
+            end
+            if not live[key] then
+                local u=old.unit
+                local stillBound=u and (not IsPlate(u) or plates[u]) and Read(UnitExists,u)
+                -- A second mouseover can bind the same token to another
+                -- character. Its death or faction says nothing about the first.
+                if stillBound and not IsPlate(u) then
+                    local guid=Read(UnitGUID,u)
+                    if old.guid and guid and guid~=old.guid then
+                        stillBound=false
+                    elseif old.pending and not (old.guid and guid) then
+                        local current=Read(Inspect,u)
+                        if current and current.key~=key then stillBound=false end
+                    end
+                end
+                local revoked=stillBound and (Read(UnitIsDeadOrGhost,u) or Read(UnitIsFriend,"player",u))
+                if not revoked and alias then
+                    revoked=Read(UnitIsDeadOrGhost,alias) or Read(UnitIsFriend,"player",alias)
+                end
+                if not revoked and (not stillBound or Read(UnitIsVisible,u)==false) then
+                    live[key]={key=key,name=old.name,class=old.class,token=old.token,level=old.level,
+                        guid=old.guid,at=old.at}
+                end
             end
         end
     end
-    table.sort(nextList,function(a,b) return a.key<b.key end)
+    sightings,friendly=live,friends
+end
+
+function Nearby.Refresh(force)
+    dirty, elapsed=false,0
+    local cfg=PN.Settings.Get()
+    local nextList={}
+    if not away and cfg.enabled and not PN.Plate.AlertMutedHere() then
+        local now=GetTime()
+        ScanUnits(now,cfg)
+        PN.Awareness.Update(sightings,nextList,cfg,now)
+        if cfg.showNearbyEnemies then
+            for _,e in pairs(sightings) do nextList[#nextList+1]=e end
+        end
+    else
+        if next(sightings) or next(entries) then PN.Awareness.Reset() end
+        sightings,friendly={},{}
+    end
+    table.sort(nextList,function(a,b)
+        if (not a.unit)~=(not b.unit) then return a.unit~=nil end
+        return a.key<b.key
+    end)
     local changed=force or #nextList~=#entries
     if not changed then
         for i,e in ipairs(nextList) do
             local old=entries[i]
-            if e.unit~=old.unit or e.name~=old.name or e.token~=old.token or e.class~=old.class or e.level~=old.level then
+            if e.unit~=old.unit or e.report~=old.report or e.guid~=old.guid or e.name~=old.name or e.token~=old.token or e.class~=old.class or e.level~=old.level then
                 changed=true
                 break
             end
@@ -232,8 +358,7 @@ function Nearby.Refresh(force)
     if changed then Nearby.Draw() end
 end
 
--- Rebuild from current plates after login or zoning. Never move or attach
--- widgets to Blizzard nameplates and never retain an entry after removal.
+-- Rebuild from current plates after login or zoning.
 local function Seed()
     plates={}
     if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
@@ -245,27 +370,74 @@ local function Seed()
     end
 end
 
+-- A mouseover or target can change again before the next frame. Read just
+-- that unit now. Only the normal scan can promote a sighting to a live row.
+local immediate={
+    UPDATE_MOUSEOVER_UNIT="mouseover", PLAYER_TARGET_CHANGED="target",
+    PLAYER_FOCUS_CHANGED="focus", PLAYER_SOFT_ENEMY_CHANGED="softenemy",
+}
+local function Remember(unit)
+    if away or not Read(UnitExists,unit) then return end
+    local cfg=PN.Settings.Get()
+    if not cfg.enabled or not cfg.showNearbyEnemies or PN.Plate.AlertMutedHere() then return end
+    local ok,e=pcall(Inspect,unit)
+    if not ok or not e then return end
+    local previous=sightings[e.key]
+    if previous and previous.unit and not previous.pending then return end
+    e.at,e.pending=GetTime(),true
+    sightings[e.key]=e
+end
+
+-- A mob may already have a target when its plate appears. Save brief
+-- contacts even if it switches victims before the next regular scan.
+local function RememberWithTarget(unit)
+    Remember(unit)
+    if Read(UnitIsPlayer,unit)==false and PN.EnemyAlerts.IsSource(unit.."target") then
+        Remember(unit.."target")
+    end
+end
+
 local watcher=CreateFrame("Frame")
 for _,event in ipairs({"NAME_PLATE_UNIT_ADDED","NAME_PLATE_UNIT_REMOVED","PLAYER_ENTERING_WORLD",
-    "PLAYER_LEAVING_WORLD","PLAYER_REGEN_ENABLED","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
-    watcher:RegisterEvent(event)
+    "PLAYER_LEAVING_WORLD","PLAYER_REGEN_ENABLED","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED",
+    "NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED","PLAYER_TARGET_CHANGED","PLAYER_FOCUS_CHANGED",
+    "PLAYER_SOFT_ENEMY_CHANGED","UPDATE_MOUSEOVER_UNIT","GROUP_ROSTER_UPDATE","UNIT_TARGET"}) do
+    pcall(watcher.RegisterEvent,watcher,event)
 end
 watcher:SetScript("OnEvent",function(_,event,unit)
     if event=="PLAYER_ENTERING_WORLD" then
+        sightings,friendly,away={},{},false
         Seed()
     elseif event=="PLAYER_LEAVING_WORLD" then
-        plates={}
+        plates,away={},true
     elseif event=="NAME_PLATE_UNIT_ADDED" or event=="NAME_PLATE_UNIT_REMOVED" then
         if IsPlate(unit) then
             plates[unit]=event=="NAME_PLATE_UNIT_ADDED" or nil
+            if plates[unit] then RememberWithTarget(unit) end
             dirty=true
         end
+        return
+    elseif event=="NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED" then
+        if IsPlate(unit) and Read(UnitExists,unit) then plates[unit]=true;dirty=true end
+        return
+    elseif event=="UNIT_TARGET" then
+        if not Secret(unit) and type(unit)=="string" and PN.EnemyAlerts.IsSource(unit.."target") then
+            RememberWithTarget(unit.."target")
+            dirty=true
+        end
+        return
+    elseif immediate[event] then
+        RememberWithTarget(immediate[event])
+        dirty=true
+        return
+    elseif event~="PLAYER_REGEN_ENABLED" and event~="DISPLAY_SIZE_CHANGED" and event~="UI_SCALE_CHANGED" then
+        dirty=true
         return
     end
     Nearby.Refresh(true)
 end)
 watcher:SetScript("OnUpdate",function(_,dt)
-    if not dirty and not next(plates) then return end
+    if away then return end
     elapsed=elapsed+dt
-    if elapsed>=(dirty and .08 or .5) then Nearby.Refresh() end
+    if elapsed>=(dirty and .08 or .35) then Nearby.Refresh() end
 end)

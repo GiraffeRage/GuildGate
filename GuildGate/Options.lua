@@ -323,6 +323,9 @@ local function Build()
         cfg.alertStealth=true
         cfg.alertStealthTargetOnly=true
         cfg.alertCastTargeted=true
+        cfg.alertPerSpell,cfg.alertLateStealth=false,false
+        cfg.alertPet,cfg.alertDebuff,cfg.alertArrival=false,false,false
+        cfg.alertCrowd,cfg.alertOutnumbered,cfg.alertReport=false,false,false
         Options.Load()
     end)
     controls.quietAlerts=Place(quiet,4)
@@ -380,7 +383,7 @@ local function Build()
     WarningRow("target","Warn as soon as an enemy targets me","alertTargeted","alertTargetSoundId")
     WarningRow("stealth","Warn when an enemy enters stealth","alertStealth","alertStealthSoundId")
     WarningRow("cast","Warn if an enemy targeting me starts casting","alertCastTargeted","alertCastSoundId")
-    Place(MakeNote(content, "Includes channels. The enemy may be targeting you while casting a spell on someone else."))
+    Place(MakeNote(content, "Includes channels. The enemy may be targeting you while casting on someone else. Cast warnings take priority over targeting, then stealth, then tracking. Two smaller alerts can appear for 60% of the normal duration."))
     local tracked=Place(MakeCheckbox(content,"Only warn about enemies I track","alertThreatTrackedOnly",
         "Applies to targeting, stealth and cast warnings only."))
 
@@ -458,7 +461,73 @@ local function Build()
     BeginCard("Nearby enemy players", MARK_ALERT)
     controls.showNearbyEnemies = Place(MakeCheckbox(content, "Show nearby enemy players", "showNearbyEnemies"))
     controls.showNearbyEnemies:HookScript("OnClick", function() PN.Nearby.Refresh() end)
-    Place(MakeNote(content, "Drag the list by its header to move it. Scroll to see more players. Outside combat, left-click a row to target and ping. The list follows your instance mutes."))
+    Place(MakeNote(content, "Drag the header to move the list. Scroll for more players. Outside combat, click a live row to target and ping. Dimmed rows show the last sighting for 10 seconds. Warnings still work with the list off."))
+    BeginCard("Optional PvP alerts", MARK_ALERT)
+    panel.extraTop=cardTop
+    local function Extra(label,key,tip)
+        local box=Place(MakeCheckbox(content,label,key,tip),5)
+        controls[key]=box
+        return box
+    end
+    Place(MakeNote(content,"Off by default. Nearby notices share one sound setting and show at most once every three seconds. Threat warnings keep priority."))
+    Extra("Warn about new untracked enemies","alertArrival","Several new enemies at once share one notice.")
+    Extra("Warn when an enemy pet appears","alertPet","Names the owner when confirmed. The owner may be farther away.")
+    Extra("Warn about new enemy player debuffs","alertDebuff","Requires a known hostile source. Repeated damage ticks are ignored.")
+    Extra("Warn when the enemy count reaches a limit","alertCrowd")
+    controls.crowdThreshold=Place(MakeSlider(content,"Enemy count", "crowdThreshold",2,20,1,
+        function(n) return math.max(2,math.min(20,math.floor(n+.5))) end))
+    Extra("Warn when enemies outnumber my group","alertOutnumbered","Compares locally detected enemies with you and nearby living party or raid members. Requires at least two enemies.")
+    local extraSound=CreateFrame("Frame",nil,content)
+    extraSound:SetSize(CARD_W-24,26)
+    Label(extraSound,"Notice sound"):SetPoint("LEFT",extraSound,"LEFT",0,0)
+    local choices=PN.AlertSound.Choices()
+    for _,item in ipairs(choices) do item.text,item.value=item.label,item.id end
+    local drop=PN.Skin.Dropdown(extraSound,186,choices,function(id)
+        Settings().alertExtraSoundId=id
+        if id~="none" then PN.AlertSound.Play(id) end
+    end,"No sound")
+    drop:SetPoint("RIGHT",extraSound,"RIGHT",0,0)
+    extraSound.Load=function()
+        for i,item in ipairs(choices) do
+            if item.id==Settings().alertExtraSoundId then
+                drop.pnIndex,drop.pnValue,drop.pnText=i,item.id,item.label
+                PN.Skin.DropText(drop,item.label)
+            end
+        end
+    end
+    extraSound.drop=drop
+    controls.alertExtraSoundId=Place(extraSound)
+    BeginCard("Party and raid sightings", MARK_ALERT)
+    Place(MakeNote(content,"Only direct enemy nameplate sightings are shared. Group members using GuildGate can receive names, classes, levels, map IDs and times. Reports expire after eight seconds."))
+    Extra("Share my sightings with my party or raid","shareSightings")
+    local accept=Extra("Receive reports from nearby members","receiveSightings")
+    local pop=Extra("Show a popup for new group reports","alertReport")
+    local function syncReports()
+        pop:SetEnabled(Settings().receiveSightings)
+        pop.text:SetAlpha(Settings().receiveSightings and 1 or .5)
+    end
+    accept:HookScript("OnClick",function() syncReports(); PN.Nearby.Refresh(true) end)
+    pop:HookScript("OnClick",syncReports)
+    local loadPop=pop.Load
+    pop.Load=function() loadPop();syncReports() end
+    Place(MakeNote(content,"Reports are dimmed and cannot be targeted. They never count as local enemies or trigger threat warnings."))
+    BeginCard("Cast and stealth options",MARK_ALERT)
+    Extra("Use separate delays for each spell","alertPerSpell","Applies when casting warnings are on. A different spell can warn immediately.")
+    controls.alertCastDelay=Place(MakeSlider(content,"Repeat delay per spell (3-60 seconds)","alertCastDelay",3,60,1,PN.Settings.StealthDelay))
+    Extra("Catch late stealth casts","alertLateStealth")
+    Place(MakeNote(content,"When stealth warnings are on, watch for up to 5 seconds after a nameplate disappears. A stealth ability must be reported. Skipped in targeting-only mode."))
+    BeginCard("Detection check",MARK_ALERT)
+    panel.checkTop=cardTop
+    local status=MakeNote(content,PN.Awareness.Diagnostics())
+    status:SetHeight(80)
+    status.Load=function() status.body:SetText(PN.Awareness.Diagnostics()) end
+    controls.detection=Place(status,2)
+    local check=CreateFrame("Button",nil,content,"UIPanelButtonTemplate")
+    check:SetSize(140,24)
+    check:SetText("Check again")
+    check:SetScript("OnClick",status.Load)
+    controls.checkDetection=Place(check)
+    Place(MakeNote(content,"WoW can display a character beyond the range it reports to add-ons. Enable Enemy Nameplates and Always Show Nameplates in WoW for the best coverage. This check leaves your settings unchanged."))
     BeginCard("Timing and position", MARK_ALERT)
     controls.alertStealthThrottle = Place(MakeSlider(content, "Stealth repeat delay (3-60 seconds)",
         "alertStealthThrottle", 3, 60, 1, PN.Settings.StealthDelay))
@@ -474,7 +543,7 @@ local function Build()
         "alertMuteBattleground",
         "The same, for battlegrounds and arenas, where enemy players "
         .. "are constant."))
-    Place(MakeNote(content, "Outside combat, left-click a live alert to target and ping a visible player. Right-click to dismiss. Previews never target anyone."))
+    Place(MakeNote(content, "Outside combat, left-click a live alert to select the player and ping Attack for enemies or Assist for allies. Right-click to dismiss. Previews never target anyone."))
 
     -- The positioning example is draggable. Live alerts stay put.
     local moveBtn = CreateFrame("Button", nil, content,

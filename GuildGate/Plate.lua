@@ -4,8 +4,7 @@
 -- target, offset by however much the player chose. Falls back to the target
 -- frame when nameplates are off, so the display never silently disappears.
 --
--- Alerts also live here, because this is where we learn a tagged player is in
--- front of us.
+-- Tracking and tag alerts share the same cooldown for every discovery path.
 
 local ADDON_NAME, PN = ...
 
@@ -379,47 +378,96 @@ local function DressToast(toast, tourBorder)
     toast.tag:SetTextColor(0.62, 0.60, 0.55)
 end
 
-local toast, alertClick
+local toast
+local slots = {}
+local sequence = 0
+local active = {}
+local Dismiss, Redraw
 
 -- The game executes the macro only on the player's left-button release.
 -- Use an exact name, never a first-name fallback or an old target. Names
 -- are data, so reject macro syntax, line breaks and unexpected punctuation.
-local function AlertMacro(name, hadTarget)
+local function CurrentPlayerMatches(name)
+    if not UnitIsPlayer("target") then return false end
+    local first,last=UnitName("target")
+    if issecretvalue and (issecretvalue(first) or issecretvalue(last)) then return false end
+    if type(first)~="string" then return false end
+    if not first:find("[%s%-]") and type(last)=="string" and last~="" then
+        first=first.." "..last
+    end
+    return first==name
+end
+
+local function AlertMacro(name, hadTarget, friendly)
     if type(name) ~= "string" or #name > 64
         or not name:match("^[%a\128-\255][%a\128-\255 '%-]*$") then return end
+    -- Forever also accepts numeric ping types on non-English clients.
+    local ping
+    if friendly then
+        local assist=(not PING_TYPE_ASSIST or PING_TYPE_ASSIST:lower()=="assist") and "assist" or "4"
+        ping="/ping [@target,help,nodead] "..assist
+    else
+        local attack=(not PING_TYPE_ATTACK or PING_TYPE_ATTACK:lower()=="attack") and "attack" or "1"
+        ping="/ping [@target,harm,nodead] "..attack
+    end
+    if hadTarget then
+        local ok,same=pcall(CurrentPlayerMatches,name)
+        if ok and same then return "/stopmacro [combat]\n"..ping end
+    end
     return "/stopmacro [combat]\n/cleartarget\n/targetexact " .. name
-        .. "\n/ping [@target,exists,nodead]"
+        .. "\n"..ping
         .. (hadTarget and "\n/targetlasttarget [noexists]" or "")
 end
 
 Plate.AlertMacro = AlertMacro
 
-local function UpdateAlertClick()
+-- The secure click overlay is hidden in combat. Both paths must check
+-- that the card under the pointer still contains the warning pressed.
+local function BeginAlertClick(self)
+    self.pressed=self.__serial
+end
+
+local function DismissClick(self)
+    local pressed=self.pressed
+    self.pressed=nil
+    if not pressed or pressed==self.__serial then Dismiss(self.__notice) end
+end
+
+local function UpdateAlertClick(toast)
+    local alertClick=toast.__button
     if InCombatLockdown() then return end
     if alertClick then
         alertClick:Hide()
         alertClick:SetAttribute("macrotext1", nil)
     end
-    if not toast or not toast:IsVisible() or toast.__preview or toast.__sample then return end
-    local macro = AlertMacro(toast.__who)
+    if not toast:IsVisible() or toast.__preview or toast.__sample or toast.__detail then return end
+    local macro = AlertMacro(toast.__who,nil,toast.__friendly)
     if not macro then return end
 
     -- Use a UIParent sibling. Anchoring a protected button to the changing
     -- alert would also lock its text, size and timeout during combat.
     if not alertClick then
-        alertClick = CreateFrame("Button", "GuildGateAlertClick", UIParent, "SecureActionButtonTemplate")
+        alertClick = CreateFrame("Button", "GuildGateAlertClick"..toast.__suffix, UIParent, "SecureActionButtonTemplate")
+        toast.__button=alertClick
+        alertClick:SetScript("OnMouseDown",function(self,button)
+            if button=="LeftButton" then self.pressed=toast.__serial
+            elseif button=="RightButton" then BeginAlertClick(toast) end
+        end)
         alertClick:Hide()
         alertClick:SetFrameStrata("HIGH")
         alertClick:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        alertClick:SetAttribute("useOnKeyDown", false)
         alertClick:SetAttribute("type1", "macro")
         -- If the enemy has already disappeared, the conditional ping
         -- does nothing. Try to restore only a target the player actually had.
         alertClick:SetScript("PreClick", function(self, button)
             if button ~= "LeftButton" or InCombatLockdown() then return end
-            self:SetAttribute("macrotext1", AlertMacro(toast.__who, UnitExists("target")))
+            local valid=not self.pressed or self.pressed==toast.__serial
+            self.pressed=nil
+            self:SetAttribute("macrotext1", valid and AlertMacro(toast.__who, UnitExists("target"), toast.__friendly) or nil)
         end)
         alertClick:SetScript("PostClick", function(_, button)
-            if button == "RightButton" then toast:Hide() end
+            if button=="RightButton" then DismissClick(toast) end
         end)
         -- No automatic show on leaving combat. Recheck the current alert first.
         RegisterStateDriver(alertClick, "visibility", "[combat] hide")
@@ -435,12 +483,18 @@ local function UpdateAlertClick()
     alertClick:Show()
 end
 
-local function EnsureToast()
-    if toast then return toast end
+local function EnsureToast(index)
+    index=index or 1
+    if slots[index] then return slots[index] end
 
     -- An invisible holder: the badge and the card are siblings inside
     -- it, so neither can clip the other.
-    toast = CreateFrame("Frame", "GuildGateAlert", UIParent)
+    local suffix=index==1 and "" or tostring(index)
+    local frame = CreateFrame("Frame", "GuildGateAlert"..suffix, UIParent)
+    slots[index]=frame
+    if index==1 then toast=frame end
+    local toast=frame
+    toast.__suffix=suffix
     toast:SetSize(280, TOAST_ICON)
     toast:SetFrameStrata("HIGH")
     toast:Hide()
@@ -462,8 +516,19 @@ local function EnsureToast()
     toast:RegisterEvent("PLAYER_REGEN_ENABLED")
     toast:RegisterEvent("DISPLAY_SIZE_CHANGED")
     toast:RegisterEvent("UI_SCALE_CHANGED")
-    toast:SetScript("OnEvent", UpdateAlertClick)
+    toast:RegisterEvent("PLAYER_LEAVING_WORLD")
+    toast:SetScript("OnEvent",function(self,event)
+        if event=="PLAYER_LEAVING_WORLD" and not self.__preview then
+            active={}
+            self.__notice=nil
+            self:Hide()
+        end
+        UpdateAlertClick(self)
+    end)
     -- Only live, actionable alerts have a secure button over them.
+    toast:SetScript("OnMouseDown",function(self,button)
+        if button=="RightButton" then BeginAlertClick(self) end
+    end)
     toast:SetScript("OnMouseUp", function(self, button)
         if self.__preview then
             Plate.SetAlertPreview(false)
@@ -473,10 +538,10 @@ local function EnsureToast()
             return
         end
         if button == "RightButton" or self.__sample then
-            self:Hide()
+            DismissClick(self)
             return
         end
-        if button == "LeftButton" and InCombatLockdown() then
+        if button == "LeftButton" and not self.__detail and InCombatLockdown() then
             PN.Print("WoW locks alert targeting in combat. Select the player and ping manually.")
         end
     end)
@@ -495,6 +560,16 @@ local function EnsureToast()
     end)
 
     DressToast(toast)
+    if index>1 then
+        toast.__compact=true
+        toast.level:Hide()
+        toast.tag:ClearAllPoints()
+        toast.tag:SetPoint("TOPLEFT",toast.name,"BOTTOMLEFT",0,-1)
+        local font=toast.name:GetFont()
+        if font then toast.name:SetFont(font,10,"OUTLINE") end
+        font=toast.tag:GetFont()
+        if font then toast.tag:SetFont(font,10,"") end
+    end
     return toast
 end
 
@@ -544,7 +619,7 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     if f.__threat=="cast" or (f.__threat=="stealth" and Settings().alertStealthTargetOnly) then
         parts[1]=parts[1] and ("Level %d  -  Targeting you"):format(nowLevel) or "Targeting you"
     end
-    f.level:SetText(f.__threat and #parts==0 and "Enemy player" or table.concat(parts, " "))
+    f.level:SetText(f.__detail or (f.__threat and #parts==0 and "Enemy player" or table.concat(parts, " ")))
 
     -- "Track" is the tag's name on a chip, where space is tight. In a
     -- sentence-shaped alert it reads as an instruction, so say what is
@@ -555,23 +630,18 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     end
     f.tag:SetText(label)
 
-    -- Wide enough for the longest of the three lines, plus the badge's
-    -- overhang on the left.
-    local w = 0
-    for _, fs in ipairs({ f.name, f.level, f.tag }) do
-        w = math.max(w, fs:GetStringWidth() or 0)
+    -- Small cards keep the name and the action. Reserve only the lines
+    -- that are actually drawn, including their gaps and top/bottom padding.
+    local w,need=0,f.__compact and 7 or 13
+    for _,fs in ipairs({f.name,f.level,f.tag}) do
+        if not f.__compact or fs~=f.level then
+            w=math.max(w,fs:GetStringWidth() or 0)
+            need=need+math.ceil(fs:GetStringHeight() or 0)
+        end
     end
-    f:SetWidth(math.max(200, TOAST_ICON * 0.5 + 12 + w + 16))
-
-    -- Use the actual line heights and the two gaps from EnsureToast.
-    -- The artwork has a size limit, but the label must never be clipped.
-    local need = 13
-    for _, fs in ipairs({ f.name, f.level, f.tag }) do
-        need = need + math.ceil(fs:GetStringHeight() or 0)
-    end
-    local cardH = math.max(TOAST_CARD, need)
+    local cardH=math.max(TOAST_CARD,need)
     f.card:SetHeight(cardH)
-    local iconH = math.min(TOAST_ICON_MAX, math.max(TOAST_ICON, cardH + 14))
+    local iconH=f.__compact and 29 or math.min(TOAST_ICON_MAX,math.max(TOAST_ICON,cardH+14))
     f.badge:SetSize(iconH, iconH)
     FitRing(f.badge, iconH)
     FitArt(f.badge, iconH)
@@ -583,11 +653,12 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     -- badge, so text placed at the badge's right edge ran under the
     -- border even though it cleared the icon.
     local ringOver = iconH * (1 / RING_HOLE - 1) * 0.5
-    local textX = iconH + ringOver + 8
+    if f.SetHitRectInsets then f:SetHitRectInsets(-ringOver,0,-ringOver,-ringOver) end
+    local textX = iconH + ringOver + (f.__compact and 6 or 8)
     f.name:SetPoint("TOPLEFT", f, "TOPLEFT", textX,
-        -((math.max(iconH, cardH) - cardH) * 0.5) - 5)
+        -((math.max(iconH, cardH) - cardH) * 0.5) - (f.__compact and 3 or 5))
     f:SetHeight(math.max(iconH, cardH))
-    f:SetWidth(math.max(200, textX + w + 16))
+    f:SetWidth(math.max(f.__compact and 130 or 200, textX + w + (f.__compact and 10 or 16)))
 end
 
 local function PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
@@ -597,7 +668,7 @@ local function PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
         f.tag:SetTextColor(1,0.48,0.19)
     elseif threat=="cast" then
         f.tag:SetTextColor(0.40,0.85,1)
-    elseif threat=="stealth" then
+    elseif threat=="stealth" or threat=="late" then
         f.tag:SetTextColor(0.84,0.60,1)
     else
         f.tag:SetTextColor(0.62,0.60,0.55)
@@ -613,43 +684,124 @@ function Plate.TourAlert(parent,kind,label,icon)
     return f
 end
 
---- Show the toast for one player. `seen` is the level we last wrote
---- down; `now` is what they are this moment. Either may be missing.
-function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, sample)
-    local f = EnsureToast()
-    -- A preview is the player asking to see it, so it ignores the
-    -- mute; a real alert in a dungeon does not.
-    if not sample and not f.__preview and AlertMutedHere() then return nil end
-    if not threat and not f.__preview and f.__threat and f:IsShown() then return nil end
-    f:SetFrameStrata((sample or f.__preview) and "FULLSCREEN_DIALOG" or "HIGH")
-    f.__sample=sample
-    f.__who = name
-    if sample then f.__who=nil end
-    PaintAlert(f,name,tagName,nowLevel,seenLevel,iconPath,threat)
-    if f.SetClampedToScreen then f:SetClampedToScreen(true) end
-    if f:IsShown() then UpdateAlertClick() else f:Show() end
-    f:EnableMouse(true)
+-- Cards are presentation slots. Expiration, identity and priority belong
+-- to the notice, so reordering never restarts a timer or a sound.
+local priority={cast=4,target=3,stealth=2,arrival=0,pet=0,debuff=0,report=0,crowd=0}
+local passive={pet="Enemy pet",debuff="Harmful effect",report="Group report",crowd="Local sightings",late="Recent sighting"}
+priority.late=2
+local function Higher(a,b)
+    if a.rank~=b.rank then return a.rank>b.rank end
+    return a.serial>b.serial
+end
 
-    -- The preview stays until the player clicks it away; a real alert
-    -- fades after however long they asked for.
-    if not f.__preview and C_Timer and C_Timer.After then
-        local secs = tonumber(Settings().alertSeconds) or 5
-        if secs < 1 then secs = 1 end
-        -- Only hide if this is still the same alert: a second sighting
-        -- during the countdown must not be cut short by the first
-        -- one's timer.
-        f.__serial = (f.__serial or 0) + 1
-        local mine = f.__serial
-        C_Timer.After(secs, function()
-            if f and f.__serial == mine and not f.__preview then
-                f:Hide()
-                -- Give the mouse back, or a hidden frame keeps
-                -- swallowing clicks where it used to be.
-                f:EnableMouse(false)
-            end
-        end)
+local function Prune(now,remove)
+    for i=#active,1,-1 do
+        local notice=active[i]
+        if notice==remove or now>=notice.expires then table.remove(active,i) end
     end
-    return f
+end
+
+local function Fade(f)
+    local notice=f.__notice
+    if not notice or f.__preview then return end
+    local remaining=notice.expires-GetTime()
+    if remaining<=0 then
+        Dismiss(notice)
+    else
+        f:SetAlpha(math.min(1,remaining/notice.fade))
+    end
+end
+
+Redraw=function()
+    local down=true
+    for i=1,math.max(#active,#slots) do
+        local f=EnsureToast(i)
+        local n=active[i]
+        f.__notice=n
+        if not n then
+            f:SetScript("OnUpdate",nil)
+            f:EnableMouse(false)
+            f:Hide()
+        else
+            f.__serial,f.__sample,f.__who=n.serial,n.sample,n.name
+            f.__friendly=n.friendly
+            f.__detail=passive[n.kind]
+            if n.sample or f.__detail then f.__who=nil end
+            f:SetFrameStrata((n.sample or f.__preview) and "FULLSCREEN_DIALOG" or "HIGH")
+            PaintAlert(f,n.name,n.label,n.level,n.seen,n.icon,n.kind)
+            if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+            if i>1 then
+                -- Stack below unless the player placed the anchor near the bottom.
+                local prev=slots[i-1]
+                f:ClearAllPoints()
+                -- Match the ring centers, even when fonts change badge sizes.
+                local dx=(prev.badge:GetWidth()-f.badge:GetWidth())*.5
+                local gap=i==2 and 15 or 10
+                if down then f:SetPoint("TOPLEFT",prev,"BOTTOMLEFT",dx,-gap)
+                else f:SetPoint("BOTTOMLEFT",prev,"TOPLEFT",dx,gap) end
+            end
+            f:SetAlpha(1)
+            f:EnableMouse(true)
+            if f:IsShown() then UpdateAlertClick(f) else f:Show() end
+            if i==1 then down=(f:GetBottom() or 0)>130 end
+            f:SetScript("OnUpdate",Fade)
+        end
+    end
+end
+
+Dismiss=function(notice)
+    if not notice then return end
+    for _,item in ipairs(active) do
+        if item==notice then
+            Prune(GetTime(),notice)
+            Redraw()
+            return
+        end
+    end
+end
+
+function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, sample, friendly)
+    local preview=Plate.AlertPreviewShown()
+    if not sample and not preview and AlertMutedHere() then return end
+    local now=GetTime()
+    if preview or sample or (active[1] and active[1].sample) then active={} end
+    Prune(now)
+    for i=#active,1,-1 do
+        local old=active[i]
+        if old.name==name then
+            if priority[threat]==0 and (priority[old.kind] or 1)>0 then return end
+            if priority[old.kind]==0 and (priority[threat] or 1)>0 then
+                table.remove(active,i)
+            elseif not threat and old.kind then return
+            elseif threat=="target" and old.kind=="cast" then return
+            elseif not old.kind or old.kind==threat or (threat=="cast" and old.kind=="target") then
+                table.remove(active,i)
+            end
+        end
+    end
+    sequence=sequence+1
+    local duration=math.max(1,tonumber(Settings().alertSeconds) or 5)
+    local notice={name=name,label=tagName,level=nowLevel,seen=seenLevel,icon=iconPath,
+        kind=threat,rank=priority[threat] or 1,serial=sequence,sample=sample,friendly=friendly,
+        expires=preview and math.huge or now+duration,fade=.35}
+    active[#active+1]=notice
+    table.sort(active,Higher)
+    local overflow
+    if #active>3 then overflow=table.remove(active,4) end
+    if overflow==notice then return false end
+    local slot
+    for i,item in ipairs(active) do
+        if i>1 then
+            item.expires=math.min(item.expires,now+duration*.6)
+            item.fade=.3
+        end
+        if item==notice then slot=i end
+    end
+    Redraw()
+    if not preview and C_Timer and C_Timer.After then
+        C_Timer.After(notice.expires-now,function() Dismiss(notice) end)
+    end
+    return slots[slot]
 end
 
 --- Show a draggable example so the player can place the alert, or put
@@ -670,8 +822,7 @@ function Plate.SetAlertPreview(on)
         f:EnableMouse(true)
     else
         f.__preview = nil
-        f:EnableMouse(false)
-        f:Hide()
+        Dismiss(f.__notice)
     end
     return f
 end
@@ -1129,7 +1280,7 @@ local function LearnUnit(unit)
     end
 end
 
-local function MaybeAlert(unit)
+local function MaybeAlert(unit, observedName)
     if AlertMutedHere() or Plate.AlertPreviewShown() then return end
     local cfg = Settings()
     if cfg.enabled == false then return end
@@ -1151,9 +1302,11 @@ local function MaybeAlert(unit)
     local okMe, isMe = pcall(UnitIsUnit, unit, "player")
     if okMe and isMe then return end
 
-    local name = PN.Data.UnitFullName(unit)
-    local okName, realm = name ~= nil, nil
-    if not okName or type(name) ~= "string" or name == "" then return end
+    local name = observedName or PN.Data.UnitFullName(unit)
+    if type(name)~="string" or name=="" or name==UNKNOWN or name==UNKNOWNOBJECT then return end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then return end
+    if not observedName and UnitIsVisible and not UnitIsVisible(unit) then return end
+    local realm
 
     -- Fallback for a client without UnitIsUnit, or a token that no
     -- longer resolves: match the name against our own characters.
@@ -1164,7 +1317,7 @@ local function MaybeAlert(unit)
 
     local hostile = false
     local okHostile, canAttack = pcall(UnitCanAttack, "player", unit)
-    if okHostile and canAttack then hostile = true end
+    if observedName or (okHostile and canAttack) or (UnitIsEnemy and UnitIsEnemy("player",unit)) then hostile = true end
 
     local tagName = AlertTagFor(name, realm, hostile)
     if not tagName then return end
@@ -1173,8 +1326,9 @@ local function MaybeAlert(unit)
     local now = GetTime and GetTime() or 0
     local throttle = cfg.alertThrottle or 60
     if lastAlert[key] and (now - lastAlert[key]) < throttle then return end
-    lastAlert[key] = now
-    if toast and toast.__threat and toast:IsShown() and toast.__who==name then return end
+    for _,f in ipairs(slots) do
+        if (priority[f.__threat] or 0)>0 and f:IsShown() and f.__who==name then return end
+    end
 
     -- What they are now, against what we wrote down last time.
     local nowLevel = UnitLevel and UnitLevel(unit) or nil
@@ -1183,8 +1337,12 @@ local function MaybeAlert(unit)
 
     local icon = PN.Tags and PN.Tags.IconPath
         and PN.Tags.IconPath(tagName) or nil
-    pcall(Plate.ShowAlert, name, tagName, nowLevel, seenLevel, icon)
-    PN.Print(string.format("%s is here - %s", name, tagName))
+    local ok,shown=pcall(Plate.ShowAlert, name, tagName, nowLevel, seenLevel, icon, nil, nil, not hostile)
+    if not ok or shown==nil then return end
+    lastAlert[key]=now
+    if tagName ~= PN.Tags.TRACK then
+        PN.Print(string.format("%s is here - %s", name, tagName))
+    end
 
     -- The sound is a setting now, not one hardcoded raid warning.
     if cfg.alertSound and PN.AlertSound then
@@ -1253,6 +1411,9 @@ end)
 --- was unreachable from a test, so the "never alert on yourself" guard
 --- could not be checked.
 function Plate.__MaybeAlert(unit) return MaybeAlert(unit) end
+function Plate.AlertSighting(unit,name)
+    pcall(MaybeAlert,unit,name)
+end
 
 function Plate.Refresh()
     pcall(Plate.RefreshMarker)

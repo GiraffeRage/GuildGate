@@ -96,7 +96,11 @@ Adjustable: X and Y offsets (negatives included, to fit around whatever UI you r
 
 ## Nearby enemy players
 
-The compact list shows each hostile player with a visible nameplate, including their class icon, class and level when available. Enable enemy player nameplates in WoW for the best coverage. The list works independently of tracking, stays silent and hides when empty. It respects your dungeon, raid, battleground and arena mutes.
+The list shows enemy names, classes and levels when available. Enable **Enemy Nameplates** and **Always Show Nameplates** for the best coverage outside combat. WoW can draw a player before giving add-ons a nameplate. Try moving your pointer over a distant player. Even a brief mouseover can leave a **Last seen** row if WoW identifies them. GuildGate also checks your target, focus, mouseover, pet and other locally visible targets, including targets of party and raid members. Turning the camera away keeps a player listed while WoW still reports them.
+
+GuildGate also checks who nearby mobs are fighting. A mob's nameplate, your target, mouseover, focus, soft target, pet, or a group member's target can reveal an enemy player before their own nameplate appears. The player must be alive, hostile and locally visible to WoW. Several mobs attacking one player still produce a single row. The enemy's own actions determine threat warnings. A mob's target alone never proves that the enemy is targeting you.
+
+When all live contact stops, a dimmed **Last seen** row stays for 10 seconds. These rows cannot be clicked or trigger warnings. Confirmed deaths and friendly players leave the list. Zoning clears it. The list respects instance mutes and can be switched off independently of warnings.
 
 Drag the header to move it. GuildGate remembers the position. Scroll if more than eight players are nearby. Outside combat, left-click a row to target and ping that player when WoW allows it. Right-click the minimap icon and uncheck **Show nearby enemy players** to turn off the list.
 
@@ -110,11 +114,26 @@ Right-click the GuildGate minimap button and scroll to **Alerts**. Choose **Use 
 
 The first two warnings start enabled. The stealth filter and casting warning start off. Each warning has a separate **Sound** menu set to **No sound** by default. Use **Preview** to see it and hear the selected sound. **Only warn about enemies I track** limits all three warnings to your tracking list.
 
+The largest card shows the highest-priority warning. A cast or channel while targeting you comes first, followed by targeting, stealth, then tracking and tag sightings. A cast replaces the same player's targeting card. Up to two smaller cards appear below the main warning, or above it near the bottom edge. They last 60% of your selected duration (3 seconds with the 5-second default). Right-click any card to dismiss just that warning, even in combat. Dismiss the largest card to promote the next highest-priority warning. Remaining timers keep running. GuildGate checks readable unit events, casts, channels and buffs even behind the camera. If WoW stops reporting an enemy, GuildGate cannot detect their actions.
+
 GuildGate checks the enemy's current target when WoW reports the action. If the game withholds the target, warnings that require a target stay silent. Instant spells without a cast start do not trigger a cast warning. Losing sight of a player alone never triggers a stealth warning.
 
-Outside combat, left-click a live alert to target the displayed player by exact name and ping them. Right-click to dismiss it. If the player has vanished or is out of range, WoW may be unable to target them. The ping requires a living target and is subject to WoW’s ping permissions and cooldown. Previews never target or ping anyone.
+Outside combat, left-click a live enemy alert or nearby enemy row to select that player by exact name and send an **Attack** ping. If the correct player is already selected, the click keeps that target. Friendly tracking and tag alerts use an **Assist** ping for living allies. The **Detection check** section shows whether WoW's ping system is enabled when the client provides this information. Right-click to dismiss it. If the player has vanished or is out of range, WoW may be unable to target them. The ping requires a living target and is subject to WoW’s ping permissions and cooldown. Previews never target or ping anyone.
 
 **Timing and position** controls duration, placement and instance mutes. The repeat delay applies separately to each enemy and type of warning. Set **Stealth repeat delay** from 3 to 60 seconds in one-second steps. It defaults to 10 seconds and applies to the same enemy using the same stealth ability. The other alert delay is independent. A different stealth ability can warn immediately. A cast and its immediate buff count as one action. **Tracking and tag alerts** retain their own settings when you use the preset.
+
+## Optional PvP alerts
+
+Right-click the minimap icon and scroll to **Optional PvP alerts**. Every new option starts off. The notice sound defaults to **No sound**. Optional nearby notices appear at most once every three seconds and rank below threat and tracking alerts.
+
+- Choose new untracked enemies, hostile pets, or newly applied harmful effects from an identified enemy. Repeated damage ticks do not count. A debuff or pet does not establish the owner's current location.
+- Set an enemy count threshold from 2 to 20, or choose an outnumbered warning. The latter compares at least two local enemies with you and nearby living group members. Neither one counts reports or last-seen rows.
+- **Party and raid sightings** has separate controls for sending, receiving, and report popups. Sharing sends directly observed enemy nameplate names, class, level, map ID and server time to your party or raid. The receiver checks group membership, map, freshness and proximity to the sender. Reports are dimmed for up to eight seconds. They cannot be clicked, relayed, or saved as notes.
+- Under **Cast and stealth options**, use separate spell delays to allow a different spell to warn immediately. The same spell from the same enemy waits 3 to 60 seconds, with a default of 10 seconds. Casting alerts must also be enabled.
+- **Catch late stealth casts** listens for up to five seconds after losing a player. It needs a reported stealth ability and a recent hostile identity. A reassigned nameplate cancels the previous match. With targeting-only stealth enabled, GuildGate skips warnings from removed nameplates. Late reports are informational and cannot target a missing player.
+- **Detection check** reads WoW's nameplate settings, requested range, and alert filters. Actual visibility depends on the client. **Check again** refreshes these readings without changing game settings.
+
+**Use quieter alerts** switches off the extra popups and cast and stealth enhancements. It leaves sharing and receiving preferences as you chose them.
 
 ## Guild sharing
 
