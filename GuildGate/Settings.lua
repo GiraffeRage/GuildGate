@@ -31,6 +31,7 @@ local DEFAULTS = {
     alertFriendly = false,
     alertEnemy = false,
     showNearbyEnemies = true,
+    nearbyLocalChat = false,
     alertTargeted = true,
     alertStealth = true,
     alertStealthTargetOnly = false,

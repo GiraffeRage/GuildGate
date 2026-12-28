@@ -80,7 +80,7 @@ end
 -- Only inspect normal client-provided unit tokens. A party target must
 -- also be locally visible to this player. Group membership alone is not
 -- evidence that the enemy is in the same area.
-local direct = { target=true, focus=true, mouseover=true, softenemy=true,
+local direct = { target=true, focus=true, mouseover=true, softenemy=true, softinteract=true,
     pettarget=true, targettarget=true, focustarget=true, mouseovertarget=true }
 -- A local NPC may be fighting a player whose own plate is outside
 -- range. Follow just one NPC target, never an arbitrary target chain.
@@ -89,6 +89,7 @@ local function addNpcSource(token)
     npcTargets[token.."target"]=token
 end
 addNpcSource("softenemy")
+addNpcSource("softinteract")
 addNpcSource("pettarget")
 for i=1,40 do
     addNpcSource("raid"..i.."target")

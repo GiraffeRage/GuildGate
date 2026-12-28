@@ -461,7 +461,10 @@ local function Build()
     BeginCard("Nearby enemy players", MARK_ALERT)
     controls.showNearbyEnemies = Place(MakeCheckbox(content, "Show nearby enemy players", "showNearbyEnemies"))
     controls.showNearbyEnemies:HookScript("OnClick", function() PN.Nearby.Refresh() end)
-    Place(MakeNote(content, "Drag the header to move the list. Scroll for more players. Outside combat, click a live row to target and ping. Dimmed rows show the last sighting for 10 seconds. Warnings still work with the list off."))
+    controls.nearbyLocalChat = Place(MakeCheckbox(content, "Show local chat sightings", "nearbyLocalChat",
+        "Show a silent hint for opposite-faction speech, yells and emotes. A speaker may be outside targeting range."))
+    controls.nearbyLocalChat:HookScript("OnClick", function() PN.Nearby.Refresh(true) end)
+    Place(MakeNote(content, "Drag the header to move the list. Scroll for more players. Outside combat, click any row to try targeting and pinging. Last seen and chat hints last 10 seconds. Warnings still work with the list off."))
     BeginCard("Optional PvP alerts", MARK_ALERT)
     panel.extraTop=cardTop
     local function Extra(label,key,tip)

@@ -70,7 +70,7 @@ local function ClickArea(row)
     if InCombatLockdown() then return end
     local b=row.click
     local e=row.entry
-    local macro=e and e.unit and PN.Plate.AlertMacro(e.name)
+    local macro=e and PN.Plate.AlertMacro(e.name)
     local x,y=row:GetCenter()
     if not macro or panel.dragging or not x or not y or not row:IsVisible() then
         if b then b:Hide(); b:SetAttribute("macrotext1",nil) end
@@ -89,16 +89,24 @@ local function ClickArea(row)
         b:EnableMouseWheel(true)
         b:SetScript("OnMouseWheel",Scroll)
         b:SetScript("OnMouseDown",function(self)
-            self.pressedKey=row.entry and row.entry.key
+            self.pressed=row.entry
         end)
         b:SetScript("PreClick",function(self,button)
             if InCombatLockdown() or button~="LeftButton" then return end
             local current=row.entry
-            local ok,key=pcall(PN.EnemyAlerts.VisibleEnemy,current and current.unit)
-            local valid=current and current.unit and ok and key==current.key and key==self.pressedKey
-                and (not IsPlate(current.unit) or plates[current.unit])
-                and (not current.guid or Read(UnitGUID,current.unit)==current.guid)
-            self.pressedKey=nil
+            local pressed=self.pressed
+            self.pressed=nil
+            local valid=pressed and current and pressed.key==current.key and pressed.guid==current.guid
+                and pressed.unit==current.unit and pressed.report==current.report and row:IsVisible()
+            if valid and current.unit then
+                local ok,key=pcall(PN.EnemyAlerts.VisibleEnemy,current.unit)
+                valid=ok and key==current.key and (not IsPlate(current.unit) or plates[current.unit])
+                    and (not current.guid or Read(UnitGUID,current.unit)==current.guid)
+            elseif valid then
+                -- A remembered card can only try its exact name. Never reuse
+                -- its old unit token, which might point at somebody else.
+                valid=current.expires and GetTime()<current.expires
+            end
             self:SetAttribute("macrotext1",valid and PN.Plate.AlertMacro(current.name,UnitExists("target")) or nil)
         end)
         RegisterStateDriver(b,"visibility","[combat] hide")
@@ -119,7 +127,7 @@ local function Place(f)
     if type(cfg.nearbyX)=="number" and type(cfg.nearbyY)=="number" then
         f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",cfg.nearbyX,cfg.nearbyY)
     else
-        f:SetPoint("TOPRIGHT",UIParent,"TOPRIGHT",-64,-206)
+        f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",11.5,-12.6665)
     end
 end
 
@@ -218,13 +226,24 @@ function Nearby.Draw()
 end
 
 -- Unit tokens are aliases and can be recycled. Rebuild the live set
--- every pass, then keep only a short, non-interactive last-seen row.
-local direct={"target","focus","mouseover","softenemy","pettarget","targettarget",
+-- every pass, then keep only a short-lived last-seen row.
+local direct={"target","focus","mouseover","softenemy","softinteract","pettarget","targettarget",
     "focustarget","mouseovertarget"}
 local party,raid,arena,partyPet,raidPet={},{},{},{},{}
 for i=1,4 do party[i]="party"..i.."target"; partyPet[i]="partypet"..i.."target" end
 for i=1,40 do raid[i]="raid"..i.."target"; raidPet[i]="raidpet"..i.."target" end
 for i=1,5 do arena[i]="arena"..i end
+
+-- Death or a friendly reaction only revokes a matching identity.
+-- Losing access to a unit or recycling its token is just a loss of contact.
+local function Revoked(old,u)
+    if not u or not Read(UnitExists,u) then return false end
+    if not (Read(UnitIsDeadOrGhost,u) or Read(UnitIsFriend,"player",u)) then return false end
+    local guid=Read(UnitGUID,u)
+    if guid and old.guid then return guid==old.guid end
+    local name=Read(PN.Data.UnitFullName,u)
+    return name and PN.Data.Key(name)==old.key
+end
 
 local function ScanUnits(now,cfg)
     local live,checked,friends,checkedMobs={},{},{},{}
@@ -276,7 +295,7 @@ local function ScanUnits(now,cfg)
     for unit in pairs(plates) do visit(unit) end
     for unit in pairs(plates) do visit(unit.."target") end
     for _,unit in ipairs(direct) do
-        visit(unit,unit=="softenemy" or unit=="pettarget")
+        visit(unit,unit=="softenemy" or unit=="softinteract" or unit=="pettarget")
     end
     local size=Read(GetNumGroupMembers) or 0
     local inRaid=Read(IsInRaid)
@@ -287,7 +306,7 @@ local function ScanUnits(now,cfg)
         for _,unit in ipairs(arena) do visit(unit) end
     end
     for key,old in pairs(sightings) do
-        if not live[key] and now-old.at<RECENT then
+        if not live[key] and (not old.expires or now<old.expires) then
             -- A GUID lookup is only a hint. Require a live, matching local
             -- unit before using it. A past sighting can never fire an alert.
             local alias=old.guid and Read(UnitTokenFromGUID,old.guid)
@@ -298,31 +317,68 @@ local function ScanUnits(now,cfg)
                 alias=nil
             end
             if not live[key] then
-                local u=old.unit
-                local stillBound=u and (not IsPlate(u) or plates[u]) and Read(UnitExists,u)
-                -- A second mouseover can bind the same token to another
-                -- character. Its death or faction says nothing about the first.
-                if stillBound and not IsPlate(u) then
-                    local guid=Read(UnitGUID,u)
-                    if old.guid and guid and guid~=old.guid then
-                        stillBound=false
-                    elseif old.pending and not (old.guid and guid) then
-                        local current=Read(Inspect,u)
-                        if current and current.key~=key then stillBound=false end
-                    end
-                end
-                local revoked=stillBound and (Read(UnitIsDeadOrGhost,u) or Read(UnitIsFriend,"player",u))
-                if not revoked and alias then
-                    revoked=Read(UnitIsDeadOrGhost,alias) or Read(UnitIsFriend,"player",alias)
-                end
-                if not revoked and (not stillBound or Read(UnitIsVisible,u)==false) then
+                local u=old.unit or old.lastUnit
+                if not Revoked(old,u) and not Revoked(old,alias) then
                     live[key]={key=key,name=old.name,class=old.class,token=old.token,level=old.level,
-                        guid=old.guid,at=old.at}
+                        guid=old.guid,at=old.at,lastUnit=u,expires=old.expires or now+RECENT}
                 end
             end
         end
     end
     sightings,friendly=live,friends
+end
+
+-- Only local speech and emotes have a useful proximity signal. Treat
+-- them as short-lived hints outside the unit scan and warning pipeline.
+local heard={}
+local chatEvents={
+    CHAT_MSG_SAY="Heard speech", CHAT_MSG_YELL="Heard yell",
+    CHAT_MSG_EMOTE="Heard emote", CHAT_MSG_TEXT_EMOTE="Heard emote",
+}
+local factions={human="Alliance",nightelf="Alliance",dwarf="Alliance",gnome="Alliance",
+    orc="Horde",troll="Horde",tauren="Horde",scourge="Horde",undead="Horde"}
+local function Hear(label,...)
+    local cfg=PN.Settings.Get()
+    if away or not cfg.nearbyLocalChat or not cfg.enabled or not cfg.showNearbyEnemies
+        or not GetPlayerInfoByGUID or PN.Plate.AlertMutedHere() then return end
+    -- Ignore message contents. Never infer an enemy from names in text.
+    local sender=select(2,...)
+    local guid=select(12,...)
+    if Secret(sender) or Secret(guid) or type(sender)~="string" or type(guid)~="string"
+        or not guid:match("^Player%-") or guid==Read(UnitGUID,"player") then return end
+    local _,token,_,race,_,who,_,level=GetPlayerInfoByGUID(guid)
+    if Secret(race) or type(race)~="string" or Secret(who) or type(who)~="string" then return end
+    local faction=factions[race:lower():gsub("%s","")]
+    local mine=Read(UnitFactionGroup,"player")
+    if not faction or faction==mine or (mine~="Horde" and mine~="Alliance") then return end
+    local key,name=PN.Data.Key(sender)
+    local id,display=PN.Data.Key(who)
+    if not key or not id then return end
+    if key~=id then
+        if key==id:match("^(%S+) ") then key,name=id,display
+        elseif id~=key:match("^(%S+) ") then return end
+    end
+    if #name>64 or not name:match("^[%a\128-\255']+ [%a\128-\255']+$")
+        or key==PN.Data.Key(PN.MyFullName()) then return end
+    if Secret(token) or type(token)~="string" or not PN.Tags.ClassColor(token) then token=nil end
+    if Secret(level) or type(level)~="number" or level<=0 or level>=1000 then level=nil end
+    heard[key]={key=key,name=name,guid=guid,token=token,level=level,
+        class=label,report=true,expires=GetTime()+RECENT}
+    dirty=true
+end
+
+local function AppendHeard(rows,now)
+    if not next(heard) then return end
+    local reported={}
+    for _,e in ipairs(rows) do reported[e.key]=true end
+    for key,e in pairs(heard) do
+        local u=Read(UnitTokenFromGUID,e.guid)
+        if now>=e.expires or Revoked(e,u) or (sightings[key] and sightings[key].unit) then
+            heard[key]=nil
+        elseif not sightings[key] and not reported[key] then
+            rows[#rows+1]=e
+        end
+    end
 end
 
 function Nearby.Refresh(force)
@@ -333,12 +389,17 @@ function Nearby.Refresh(force)
         local now=GetTime()
         ScanUnits(now,cfg)
         PN.Awareness.Update(sightings,nextList,cfg,now)
+        if not cfg.nearbyLocalChat or not cfg.showNearbyEnemies then
+            if next(heard) then heard={} end
+        else
+            AppendHeard(nextList,now)
+        end
         if cfg.showNearbyEnemies then
             for _,e in pairs(sightings) do nextList[#nextList+1]=e end
         end
     else
         if next(sightings) or next(entries) then PN.Awareness.Reset() end
-        sightings,friendly={},{}
+        sightings,friendly,heard={},{},{}
     end
     table.sort(nextList,function(a,b)
         if (not a.unit)~=(not b.unit) then return a.unit~=nil end
@@ -348,7 +409,7 @@ function Nearby.Refresh(force)
     if not changed then
         for i,e in ipairs(nextList) do
             local old=entries[i]
-            if e.unit~=old.unit or e.report~=old.report or e.guid~=old.guid or e.name~=old.name or e.token~=old.token or e.class~=old.class or e.level~=old.level then
+            if e.expires~=old.expires or e.unit~=old.unit or e.report~=old.report or e.guid~=old.guid or e.name~=old.name or e.token~=old.token or e.class~=old.class or e.level~=old.level then
                 changed=true
                 break
             end
@@ -375,6 +436,7 @@ end
 local immediate={
     UPDATE_MOUSEOVER_UNIT="mouseover", PLAYER_TARGET_CHANGED="target",
     PLAYER_FOCUS_CHANGED="focus", PLAYER_SOFT_ENEMY_CHANGED="softenemy",
+    PLAYER_SOFT_INTERACT_CHANGED="softinteract",
 }
 local function Remember(unit)
     if away or not Read(UnitExists,unit) then return end
@@ -401,11 +463,19 @@ local watcher=CreateFrame("Frame")
 for _,event in ipairs({"NAME_PLATE_UNIT_ADDED","NAME_PLATE_UNIT_REMOVED","PLAYER_ENTERING_WORLD",
     "PLAYER_LEAVING_WORLD","PLAYER_REGEN_ENABLED","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED",
     "NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED","PLAYER_TARGET_CHANGED","PLAYER_FOCUS_CHANGED",
-    "PLAYER_SOFT_ENEMY_CHANGED","UPDATE_MOUSEOVER_UNIT","GROUP_ROSTER_UPDATE","UNIT_TARGET"}) do
+    "PLAYER_SOFT_ENEMY_CHANGED","PLAYER_SOFT_INTERACT_CHANGED","UPDATE_MOUSEOVER_UNIT","GROUP_ROSTER_UPDATE","UNIT_TARGET"}) do
     pcall(watcher.RegisterEvent,watcher,event)
 end
-watcher:SetScript("OnEvent",function(_,event,unit)
-    if event=="PLAYER_ENTERING_WORLD" then
+for event in pairs(chatEvents) do pcall(watcher.RegisterEvent,watcher,event) end
+pcall(watcher.RegisterEvent,watcher,"ZONE_CHANGED_NEW_AREA")
+watcher:SetScript("OnEvent",function(_,event,unit,...)
+    if chatEvents[event] then
+        pcall(Hear,chatEvents[event],unit,...)
+        return
+    elseif event=="ZONE_CHANGED_NEW_AREA" then
+        heard={}
+    elseif event=="PLAYER_ENTERING_WORLD" then
+        heard={}
         sightings,friendly,away={},{},false
         Seed()
     elseif event=="PLAYER_LEAVING_WORLD" then
@@ -413,7 +483,16 @@ watcher:SetScript("OnEvent",function(_,event,unit)
     elseif event=="NAME_PLATE_UNIT_ADDED" or event=="NAME_PLATE_UNIT_REMOVED" then
         if IsPlate(unit) then
             plates[unit]=event=="NAME_PLATE_UNIT_ADDED" or nil
-            if plates[unit] then RememberWithTarget(unit) end
+            if plates[unit] then
+                RememberWithTarget(unit)
+            else
+                local deadline=GetTime()+RECENT
+                for _,old in pairs(sightings) do
+                    if old.unit==unit or old.unit==unit.."target" then
+                        old.expires=old.expires or deadline
+                    end
+                end
+            end
             dirty=true
         end
         return
