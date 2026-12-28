@@ -109,6 +109,9 @@ local function LocalNpc(unit)
 end
 
 function Alerts.IsSource(unit)
+    if not Secret(unit) and unit=="softfriendtarget" then
+        return Read(UnitIsVisible,"softfriend") and Read(UnitIsFriend,"player","softfriend")
+    end
     return not Secret(unit) and type(unit)=="string" and (direct[unit]
         or unit:match("^nameplate%d+$") or unit:match("^party%dtarget$")
         or unit:match("^raid%d%d?target$") or unit:match("^arena%d$")
@@ -136,7 +139,14 @@ end
 -- Test the particular enemy at the instant of the action. A cached
 -- target, or another enemy looking at the player, cannot qualify it.
 local function TargetingMe(unit)
-    return Read(UnitIsUnit,unit.."target","player")==true
+    local victim=unit.."target"
+    local match=Read(UnitIsUnit,victim,"player")
+    if match~=nil then return match end
+    -- No name matching or cached targets. Both GUIDs must be readable now.
+    local guid=Read(UnitGUID,victim)
+    if type(guid)=="string" and guid:match("^Player%-") then
+        return guid==Read(UnitGUID,"player")
+    end
 end
 
 local function CastDetails(id,channel)
@@ -440,7 +450,7 @@ local function Detect(event,unit,info,id)
         end
     end
     if cfg.alertTargeted and event~="UNIT_AURA" then
-        local targeted=Read(UnitIsUnit,unit.."target","player")
+        local targeted=TargetingMe(unit)
         if targeted then
             local changed=not s.targeting or (not known and not continuous and not (s.lastTarget and now-s.lastTarget<2))
             s.lastTarget=now

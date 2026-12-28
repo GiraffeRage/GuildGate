@@ -58,18 +58,50 @@ local function show(c,kind,key,name,label,level)
     end
 end
 
--- Use only direct, current evidence or a recently verified hostile GUID.
+-- Use the client-provided identity only. A sender name can supply the
+-- surname on Forever, but a conflicting or incomplete identity is rejected.
+local factions={human="Alliance",nightelf="Alliance",dwarf="Alliance",gnome="Alliance",
+    orc="Horde",troll="Horde",tauren="Horde",scourge="Horde",undead="Horde"}
+function A.OpponentInfo(guid,sender)
+    if not GetPlayerInfoByGUID or secret(guid) or type(guid)~="string"
+        or not guid:match("^Player%-") or guid==read(UnitGUID,"player") then return end
+    local ok,_,token,_,race,_,who,_,level=pcall(GetPlayerInfoByGUID,guid)
+    if not ok then return end
+    if secret(race) or type(race)~="string" or secret(who) or type(who)~="string" then return end
+    local faction=factions[race:lower():gsub("%s","")]
+    local mine=read(UnitFactionGroup,"player")
+    if not faction or faction==mine or (mine~="Horde" and mine~="Alliance") then return end
+    local key,name=PN.Data.Key(sender or who)
+    local id,display=PN.Data.Key(who)
+    if not key or not id then return end
+    if key~=id then
+        if key==id:match("^(%S+) ") then key,name=id,display
+        elseif id~=key:match("^(%S+) ") then return end
+    end
+    if #name>64 or not name:match("^[%a\128-\255']+ [%a\128-\255']+$")
+        or key==PN.Data.Key(PN.MyFullName()) then return end
+    if secret(token) or type(token)~="string" or not PN.Tags.ClassColor(token) then token=nil end
+    if secret(level) or type(level)~="number" or level<=0 or level>=1000 then level=nil end
+    return name,key,token,level
+end
+
+-- A live unit takes precedence over cached or GUID-only identification.
 -- A pet or DoT can persist after its owner has gone away.
 local function owner(guid,source)
     if type(guid)~="string" or not guid:match("^Player%-") then return end
     local unit=source or read(UnitTokenFromGUID,guid)
     if unit and read(UnitGUID,unit)==guid then
-        if read(UnitIsFriend,"player",unit) or read(UnitIsUnit,"player",unit) then return end
+        if read(UnitIsFriend,"player",unit) or read(UnitIsUnit,"player",unit)
+            or read(UnitIsDeadOrGhost,unit) then return end
         local key,name=read(PN.EnemyAlerts.VisibleEnemy,unit)
         if key then return name end
     end
     local old=owners[guid]
     if old and GetTime()-old.at<=10 then return old.name end
+    -- An owner can be beyond nameplate range. Only use a full name
+    -- confirmed by the game, and keep this evidence out of live counts.
+    local name=A.OpponentInfo(guid)
+    return name
 end
 
 function A.Pet(unit)
@@ -80,13 +112,15 @@ function A.Pet(unit)
     local guid=read(UnitOwnerGUID,unit)
     local id=guid or read(UnitGUID,unit)
     if type(id)~="string" then return end
-    local name=owner(guid)
     local key="pet:"..id
     local prev=contacts[key]
     local now=GetTime()
     contacts[key]=now
     if not prev or now-prev>=10 then
-        show(c,"pet",id,name or "Hostile pet",name and "Their pet is nearby" or "Owner unknown")
+        local name=owner(guid)
+        if not name or not PN.Plate.TrackedSighting(name,nil,"Pet nearby") then
+            show(c,"pet",id,name or "Hostile pet",name and "Their pet is nearby" or "Owner unknown")
+        end
     end
 end
 
@@ -108,7 +142,9 @@ local function effects(info)
                 if not secret(a.name) and type(a.name)=="string" and #a.name>0 and #a.name<=32 and not a.name:find("[|%c]") then
                     label="Applied "..a.name
                 end
-                show(c,"debuff",guid,name,label)
+                if not PN.Plate.TrackedSighting(name,nil,label) then
+                    show(c,"debuff",guid,name,label)
+                end
             end
         end
     end
@@ -277,7 +313,9 @@ function A.Update(live,rows,c,now)
             reports[k]=nil
         elseif not live[k] then
             if c.showNearbyEnemies then rows[#rows+1]=e end
-            if c.alertReport and e.fresh then show(c,"report",k,e.name,e.class) end
+            if e.fresh and not PN.Plate.TrackedSighting(e.name,e.level,e.class) and c.alertReport then
+                show(c,"report",k,e.name,e.class)
+            end
             e.fresh=false
         end
     end

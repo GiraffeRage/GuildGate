@@ -4,7 +4,7 @@
 
 local ADDON_NAME, PN = ...
 
-PN.VERSION = "3.15.21"
+PN.VERSION = "3.15.22"
 do
     local GetMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     if type(GetMeta) == "function" then

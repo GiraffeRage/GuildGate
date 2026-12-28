@@ -619,6 +619,10 @@ local function PaintToast(f, name, tagName, nowLevel, seenLevel, iconPath)
     if f.__threat=="cast" or (f.__threat=="stealth" and Settings().alertStealthTargetOnly) then
         parts[1]=parts[1] and ("Level %d  -  Targeting you"):format(nowLevel) or "Targeting you"
     end
+    if f.__notice and f.__notice.tracked then
+        parts[#parts+1]="Tracked"
+        if f.__compact then tagName=tagName.." (Tracked)" end
+    end
     f.level:SetText(f.__detail or (f.__threat and #parts==0 and "Enemy player" or table.concat(parts, " ")))
 
     -- "Track" is the tag's name on a chip, where space is tight. In a
@@ -784,11 +788,17 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     local notice={name=name,label=tagName,level=nowLevel,seen=seenLevel,icon=iconPath,
         kind=threat,rank=priority[threat] or 1,serial=sequence,sample=sample,friendly=friendly,
         expires=preview and math.huge or now+duration,fade=.35}
+    -- One card for a tracked player already posing a threat. Keep the
+    -- action, priority and sound of the targeting, cast or stealth warning.
+    if not sample and not preview and notice.rank>=2 and PN.Tracking.Is(name) then
+        notice.tracked=true
+    end
     active[#active+1]=notice
     table.sort(active,Higher)
     local overflow
     if #active>3 then overflow=table.remove(active,4) end
     if overflow==notice then return false end
+    if notice.tracked then lastAlert[PN.Data.Key(name)]=now end
     local slot
     for i,item in ipairs(active) do
         if i>1 then
@@ -1280,6 +1290,56 @@ local function LearnUnit(unit)
     end
 end
 
+local function PublishSighting(cfg,name,tagName,hostile,nowLevel,source)
+    local key = (PN.Data.Key(name)) or name
+    local now = GetTime and GetTime() or 0
+    -- Upgrade a visible indirect report when a local unit is confirmed.
+    -- Keep its expiry, position and sound instead of announcing it twice.
+    if not source and tagName==PN.Tags.TRACK then
+        for _,n in ipairs(active) do
+            if n.hint and PN.Data.Key(n.name)==key and n.expires>now then
+                n.label,n.level,n.hint=tagName,nowLevel or n.level,nil
+                Redraw()
+                return
+            end
+        end
+    end
+    local throttle = cfg.alertThrottle or 60
+    if lastAlert[key] and (now - lastAlert[key]) < throttle then return end
+    for _,f in ipairs(slots) do
+        if (priority[f.__threat] or 0)>0 and f:IsShown() and f.__who==name then return end
+    end
+
+    local seenLevel = PN.Profiles.Get(name).level
+
+    local icon = PN.Tags and PN.Tags.IconPath
+        and PN.Tags.IconPath(tagName) or nil
+    local label=source and ("Tracking - "..source) or tagName
+    local ok,shown=pcall(Plate.ShowAlert, name, label, nowLevel, seenLevel, icon, nil, nil, not hostile)
+    if not ok or not shown then return end
+    if source then shown.__notice.hint=true end
+    lastAlert[key]=now
+    if tagName ~= PN.Tags.TRACK then
+        PN.Print(string.format("%s is here - %s", name, tagName))
+    end
+
+    -- The sound is a setting now, not one hardcoded raid warning.
+    if cfg.alertSound and PN.AlertSound then
+        pcall(PN.AlertSound.PlayChosen)
+    end
+end
+
+-- Only validated hostile sightings may enter here. Indirect evidence
+-- must never create a profile or be treated as a live unit or a cast.
+function Plate.TrackedSighting(name,level,source)
+    if not PN.Tracking.Is(name) or PN.Tracking.IsSelf(name) then return false end
+    local cfg=Settings()
+    if cfg.enabled and not AlertMutedHere() and not Plate.AlertPreviewShown() then
+        PublishSighting(cfg,name,PN.Tags.TRACK,true,level,source)
+    end
+    return true
+end
+
 local function MaybeAlert(unit, observedName)
     if AlertMutedHere() or Plate.AlertPreviewShown() then return end
     local cfg = Settings()
@@ -1322,32 +1382,9 @@ local function MaybeAlert(unit, observedName)
     local tagName = AlertTagFor(name, realm, hostile)
     if not tagName then return end
 
-    local key = (PN.Data.Key(name, realm)) or name
-    local now = GetTime and GetTime() or 0
-    local throttle = cfg.alertThrottle or 60
-    if lastAlert[key] and (now - lastAlert[key]) < throttle then return end
-    for _,f in ipairs(slots) do
-        if (priority[f.__threat] or 0)>0 and f:IsShown() and f.__who==name then return end
-    end
-
-    -- What they are now, against what we wrote down last time.
-    local nowLevel = UnitLevel and UnitLevel(unit) or nil
-    if nowLevel and nowLevel <= 0 then nowLevel = nil end
-    local seenLevel = PN.Profiles.Get(name).level
-
-    local icon = PN.Tags and PN.Tags.IconPath
-        and PN.Tags.IconPath(tagName) or nil
-    local ok,shown=pcall(Plate.ShowAlert, name, tagName, nowLevel, seenLevel, icon, nil, nil, not hostile)
-    if not ok or shown==nil then return end
-    lastAlert[key]=now
-    if tagName ~= PN.Tags.TRACK then
-        PN.Print(string.format("%s is here - %s", name, tagName))
-    end
-
-    -- The sound is a setting now, not one hardcoded raid warning.
-    if cfg.alertSound and PN.AlertSound then
-        pcall(PN.AlertSound.PlayChosen)
-    end
+    local ok,level=pcall(UnitLevel,unit)
+    if not ok or (issecretvalue and issecretvalue(level)) or type(level)~="number" or level<=0 then level=nil end
+    PublishSighting(cfg,name,tagName,hostile,level)
 end
 
 -- ---------------------------------------------------------------------------

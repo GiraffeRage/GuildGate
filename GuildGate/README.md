@@ -104,9 +104,15 @@ When all live contact stops, a dimmed **Last seen** row stays for 10 seconds. A 
 
 The list starts in the upper left. Drag the header to move it. GuildGate remembers the position. Scroll if more than eight players are nearby. Outside combat, left-click any row, including a dimmed row, to try selecting that exact name and sending an Attack ping. WoW must be able to target a living enemy. Hidden or distant players may be out of reach. Right-click the minimap icon and uncheck **Show nearby enemy players** to turn off the list.
 
-**Show local chat sightings** is off by default. Enable it in the Nearby enemy players settings to see silent, ten-second hints for opposite-faction players identified by local speech, yells or emotes. Yells can travel beyond targeting range. GuildGate ignores the message text, skips unknown identities and never shares these hints. Guild, zone and system messages do not establish proximity.
+**Show local chat sightings** is off by default. Enable it in the Nearby enemy players settings to see ten-second hints for opposite-faction players identified by local speech, yells or emotes. Yells can travel beyond targeting range. GuildGate ignores the message text, skips unknown identities and never shares these hints. Guild, zone and system messages do not establish proximity.
+
+GuildGate also checks the target of a nearby friendly unit selected by soft targeting. It rechecks visible nameplates every two seconds to recover missed events. When a tooltip finishes loading, GuildGate can identify a visible player by matching the tooltip's ID to a current unit.
 
 ## Alerts
+
+A player with the **Track** tag can trigger your tracking popup from a brief sighting, even with the list hidden. If enabled, local chat, party and raid reports, enemy pets and new harmful effects can also trigger tracking when the game identifies the player. Indirect alerts say how the player was identified. Chat hints for other players stay silent. Receiving group reports is enough for tracking. The general report popup is optional.
+
+Tracking uses your existing sound and repeat delay across all sources. It adds no chat announcement. A live sighting upgrades an active report without replaying its sound. A higher-priority threat shows **Tracked** on the warning and uses the threat's sound settings. Only a verified current target can trigger a targeting warning.
 
 Right-click the GuildGate minimap button and scroll to **Alerts**. Choose **Use quieter alerts** to turn off the initial targeting warning and get a warning only when an enemy targeting you enters stealth or starts a cast. You can adjust each option separately.
 
