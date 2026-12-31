@@ -5,6 +5,7 @@ PN.Nearby = Nearby
 
 local WIDTH, HEADER, ROW, LIMIT = 232, 26, 36, 8
 local panel, offset, entries = nil, 0, {}
+-- Plate values are true for a scan or the timestamp of an actual add event.
 local plates, sightings, friendly = {}, {}, {}
 local RECENT = 10
 local away = false
@@ -13,14 +14,19 @@ local function Read(fn,...)
     local ok,v=pcall(fn,...)
     if ok and not (issecretvalue and issecretvalue(v)) then return v end
 end
-local dirty, elapsed = false, 0
+local dirty, urgent, elapsed = false, false, 0
 local function Secret(v) return issecretvalue and issecretvalue(v) end
 local function IsPlate(unit)
     return not Secret(unit) and type(unit)=="string" and unit:match("^nameplate%d+$")
 end
 
-local function Inspect(unit)
+local function Inspect(unit,fresh)
     local key, name = PN.EnemyAlerts.VisibleEnemy(unit)
+    local early=false
+    if not key and fresh and IsPlate(unit) then
+        key,name=PN.EnemyAlerts.DirectEnemy(unit)
+        early=true
+    end
     if not key then return end
     local class, token, level
     if UnitClass then
@@ -35,7 +41,14 @@ local function Inspect(unit)
         if ok and not Secret(n) and type(n)=="number" and n>0 and n<1000 then level=n end
     end
     local guid=Read(UnitGUID,unit)
-    return {unit=unit,key=key,name=name,token=token,level=level,
+    if not token and guid and UnitClassFromGUID then
+        local ok,label,file=pcall(UnitClassFromGUID,guid)
+        if ok and not Secret(file) and type(file)=="string" and PN.Tags.ClassColor(file) then
+            token=file:upper()
+            if not Secret(label) and type(label)=="string" then class=label end
+        end
+    end
+    return {unit=unit,key=key,name=name,token=token,level=level,early=early,
         guid=type(guid)=="string" and guid or nil,
         class=class or (token and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or "Unknown class"}
 end
@@ -227,7 +240,7 @@ end
 
 -- Unit tokens are aliases and can be recycled. Rebuild the live set
 -- every pass, then keep only a short-lived last-seen row.
-local direct={"target","focus","mouseover","softenemy","softinteract","softfriendtarget","pettarget","targettarget",
+local direct={"target","focus","mouseover","anyenemy","softenemy","softinteract","softfriend","softtarget","softfriendtarget","softenemytarget","softinteracttarget","pettarget","targettarget",
     "focustarget","mouseovertarget"}
 local party,raid,arena,partyPet,raidPet={},{},{},{},{}
 for i=1,4 do party[i]="party"..i.."target"; partyPet[i]="partypet"..i.."target" end
@@ -251,8 +264,20 @@ local function ScanUnits(now,cfg)
         if checked[unit] or (not IsPlate(unit) and not Read(UnitExists,unit)) then return end
         if not PN.EnemyAlerts.IsSource(unit) then return end
         checked[unit]=true
-        local ok,e=pcall(Inspect,unit)
+        -- Some plates finish loading without another name/faction event.
+        -- Retry for one second after a real add, never on a seeded token.
+        local added=plates[unit]
+        local fresh=type(added)=="number" and now-added<=1
+        local ok,e=pcall(Inspect,unit,fresh)
         if not ok then return end
+        if e and e.early then
+            if not sightings[e.key] and not live[e.key] then
+                e.at,e.pending=now,true
+                e.warned=PN.EnemyAlerts.Check("PLATE_READY",unit) or PN.Plate.TrackedSighting(e.name,e.level)
+                sightings[e.key]=e
+            end
+            return
+        end
         if not e then
             if cfg.alertPet and (IsPlate(unit) or unit=="target" or unit=="focus" or unit=="mouseover") then
                 PN.Awareness.Pet(unit)
@@ -282,15 +307,18 @@ local function ScanUnits(now,cfg)
             end
             return
         end
-        if live[e.key] then return end
-        live[e.key]=e
-        local old=sightings[e.key]
-        e.at=now
-        local warned=PN.EnemyAlerts.Check("OBSERVE",unit,e)
-        e.warned=warned
-        if not warned and (not old or not old.unit or old.pending) then
-            PN.Plate.AlertSighting(unit,e.name)
+        local existing=live[e.key]
+        if existing then
+            -- One token can have a readable target while another has none.
+            -- Keep the plate for the row and use the positive alias for alerts.
+            if not existing.guid or not e.guid or existing.guid==e.guid then
+                if PN.EnemyAlerts.TargetingMe(unit) then existing.aimUnit=unit end
+                if unit=="target" then existing.selected=true end
+            end
+            return
         end
+        live[e.key]=e
+        e.at=now
     end
     for unit in pairs(plates) do visit(unit) end
     for unit in pairs(plates) do visit(unit.."target") end
@@ -302,16 +330,14 @@ local function ScanUnits(now,cfg)
     local group,pets=inRaid and raid or party,inRaid and raidPet or partyPet
     for i=1,math.min(size,#group) do visit(group[i],true);visit(pets[i],true) end
     for i=1,5 do visit("boss"..i.."target") end
-    if Read(IsActiveBattlefieldArena) then
-        for _,unit in ipairs(arena) do visit(unit) end
-    end
+    for _,unit in ipairs(arena) do visit(unit) end
     for key,old in pairs(sightings) do
         if not live[key] and (not old.expires or now<old.expires) then
             -- A GUID lookup is only a hint. Require a live, matching local
             -- unit before using it. A past sighting can never fire an alert.
             local alias=old.guid and Read(UnitTokenFromGUID,old.guid)
             if alias and PN.EnemyAlerts.IsSource(alias) and Read(UnitGUID,alias)==old.guid then
-                if IsPlate(alias) and Read(UnitExists,alias) then plates[alias]=true end
+                if IsPlate(alias) and Read(UnitExists,alias) then plates[alias]=plates[alias] or true end
                 visit(alias)
             else
                 alias=nil
@@ -320,8 +346,32 @@ local function ScanUnits(now,cfg)
                 local u=old.unit or old.lastUnit
                 if not Revoked(old,u) and not Revoked(old,alias) then
                     live[key]={key=key,name=old.name,class=old.class,token=old.token,level=old.level,
-                        guid=old.guid,at=old.at,lastUnit=u,expires=old.expires or now+RECENT}
+                        guid=old.guid,at=old.at,lastUnit=u,expires=old.expires or now+RECENT,
+                        -- Consume a between-frame arrival once. It is
+                        -- never a live unit for counts, threats or sharing.
+                        arrived=old.pending and now-old.at<1, warned=old.pending and old.warned}
                 end
+            end
+        end
+    end
+    -- Check the current character's Death Note once per pass. A player
+    -- may already be present when marked in Grudgekeeper. Only the change
+    -- to a new entry should trigger a recheck, never a recurring alarm.
+    local tracks
+    if next(live) and cfg.autoGrudgekeeper and PN.Sync.HasGrudgekeeper() then
+        local ok,list=pcall(PN.GrudgekeeperBridge.Tracked)
+        if ok and type(list)=="table" then tracks=list end
+    end
+    for key,e in pairs(live) do
+        if e.unit then
+            local entry=tracks and tracks[e.name]
+            e.deathNote=type(entry)=="table" and (entry.t or true) or nil
+            local old=sightings[key]
+            e.warned=PN.EnemyAlerts.Check("OBSERVE",e.unit,e) or (old and old.pending and old.warned)
+            if not e.warned and (not old or not old.unit or old.pending) then
+                PN.Plate.AlertSighting(e.unit,e.name)
+            elseif not e.warned and e.deathNote and e.deathNote~=old.deathNote then
+                PN.Plate.TrackedSighting(e.name,e.level)
             end
         end
     end
@@ -330,24 +380,51 @@ end
 
 -- Only local speech and emotes have a useful proximity signal. Treat
 -- them as short-lived hints outside the unit scan and threat pipeline.
-local heard={}
+local heard,waiting={},{}
 local chatEvents={
     CHAT_MSG_SAY="Heard speech", CHAT_MSG_YELL="Heard yell",
     CHAT_MSG_EMOTE="Heard emote", CHAT_MSG_TEXT_EMOTE="Heard emote",
 }
+local function Identify(label,sender,guid,at)
+    local name,key,token,level,pending=PN.Awareness.OpponentInfo(guid,sender)
+    if not name then return pending end
+    heard[key]={key=key,name=name,guid=guid,token=token,level=level,
+        class=label,report=true,fresh=true,expires=at+RECENT}
+    return false
+end
+
 local function Hear(label,...)
     local cfg=PN.Settings.Get()
     if away or not cfg.nearbyLocalChat or not cfg.enabled
         or not GetPlayerInfoByGUID or PN.Plate.AlertMutedHere() then return end
-    -- Ignore message contents. Never infer an enemy from names in text.
+    -- Keep only the sender, never message contents.
     local sender=select(2,...)
     local guid=select(12,...)
-    if Secret(sender) or type(sender)~="string" then return end
-    local name,key,token,level=PN.Awareness.OpponentInfo(guid,sender)
-    if not name then return end
-    heard[key]={key=key,name=name,guid=guid,token=token,level=level,
-        class=label,report=true,fresh=true,expires=GetTime()+RECENT}
-    dirty=true
+    if Secret(sender) or type(sender)~="string" or #sender>96 or Secret(guid)
+        or type(guid)~="string" or not guid:match("^Player%-") then return end
+    local now=GetTime()
+    local pending=Identify(label,sender,guid,now)
+    if pending then
+        if not waiting[guid] then
+            local count=0
+            for _ in pairs(waiting) do count=count+1 end
+            if count<32 then waiting[guid]={label=label,sender=sender,at=now,due=now+.20} end
+        end
+    else
+        waiting[guid]=nil
+        if pending==false then dirty=true end
+    end
+end
+
+local function RetryChat(now)
+    for guid,item in pairs(waiting) do
+        if now-item.at>2 then
+            waiting[guid]=nil
+        elseif now>=item.due then
+            local ok,pending=pcall(Identify,item.label,item.sender,guid,item.at)
+            if ok and pending then item.due=now+.20 else waiting[guid]=nil end
+        end
+    end
 end
 
 local function AppendHeard(rows,now,showList)
@@ -369,16 +446,19 @@ local function AppendHeard(rows,now,showList)
 end
 
 function Nearby.Refresh(force)
-    dirty, elapsed=false,0
+    dirty, urgent, elapsed=false,false,0
+    PN.Awareness.ApplyPlateSettings()
     local cfg=PN.Settings.Get()
     local nextList={}
     if not away and cfg.enabled and not PN.Plate.AlertMutedHere() then
         local now=GetTime()
         ScanUnits(now,cfg)
+        PN.EnemyAlerts.ReviewLosses(sightings,cfg,now)
         PN.Awareness.Update(sightings,nextList,cfg,now)
         if not cfg.nearbyLocalChat then
-            if next(heard) then heard={} end
+            if next(heard) or next(waiting) then heard,waiting={},{} end
         else
+            RetryChat(now)
             AppendHeard(nextList,now,cfg.showNearbyEnemies)
         end
         if cfg.showNearbyEnemies then
@@ -386,7 +466,7 @@ function Nearby.Refresh(force)
         end
     else
         if next(sightings) or next(entries) then PN.Awareness.Reset() end
-        sightings,friendly,heard={},{},{}
+        sightings,friendly,heard,waiting={},{},{},{}
     end
     table.sort(nextList,function(a,b)
         if (not a.unit)~=(not b.unit) then return a.unit~=nil end
@@ -407,14 +487,28 @@ function Nearby.Refresh(force)
 end
 
 -- Rebuild from current plates after login or zoning.
+local tokens={}
+for i=1,40 do tokens[i]="nameplate"..i end
+local function ProbePlates()
+    for i=1,40 do
+        local u=tokens[i]
+        if not plates[u] and Read(UnitExists,u) then plates[u]=true end
+    end
+end
+
 local function Seed(reset)
     if reset then plates={} end
+    ProbePlates()
     if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
     local ok,list=pcall(C_NamePlate.GetNamePlates)
     if not ok or Secret(list) or type(list)~="table" then return end
     for _,plate in ipairs(list) do
-        local read,unit=pcall(function() return plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit) end)
-        if read and IsPlate(unit) and (reset or Read(UnitExists,unit)) then plates[unit]=true end
+        local read,unit=pcall(function()
+            local token=Read(plate.GetUnit,plate)
+            if IsPlate(token) then return token end
+            return plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+        end)
+        if read and IsPlate(unit) and (reset or Read(UnitExists,unit)) then plates[unit]=plates[unit] or true end
     end
 end
 
@@ -422,32 +516,36 @@ end
 -- that unit now. Only the normal scan can promote a sighting to a live row.
 local immediate={
     UPDATE_MOUSEOVER_UNIT="mouseover", PLAYER_TARGET_CHANGED="target",
+    PLAYER_SOFT_TARGET_INTERACTION="softinteract",
     PLAYER_FOCUS_CHANGED="focus", PLAYER_SOFT_ENEMY_CHANGED="softenemy",
-    PLAYER_SOFT_INTERACT_CHANGED="softinteract", PLAYER_SOFT_FRIEND_CHANGED="softfriendtarget",
+    PLAYER_SOFT_INTERACT_CHANGED="softinteract",
 }
-local function Remember(unit)
+local function Remember(unit,fresh)
     if away or not Read(UnitExists,unit) then return end
     local cfg=PN.Settings.Get()
     if not cfg.enabled or PN.Plate.AlertMutedHere() then return end
-    local ok,e=pcall(Inspect,unit)
+    local ok,e=pcall(Inspect,unit,fresh)
     if not ok or not e then return end
     local previous=sightings[e.key]
     if previous and previous.unit and not previous.pending then return end
     -- A brief soft target or NPC victim can be gone by the next scan.
     -- Check its actual target first so an immediate threat takes priority.
-    if not PN.EnemyAlerts.Check("OBSERVE",unit,e) then
-        PN.Plate.TrackedSighting(e.name,e.level)
-    end
-    if not cfg.showNearbyEnemies then return end
+    if e.early and previous and previous.pending and not previous.early then return end
+    e.warned=PN.EnemyAlerts.Check(e.early and "PLATE_READY" or "OBSERVE",unit,e)
+        or PN.Plate.TrackedSighting(e.name,e.level) or (previous and previous.pending and previous.warned)
+    if not cfg.showNearbyEnemies and not cfg.alertArrival then return end
+    -- Coalesce new contacts in one frame. Repeated combat events on
+    -- known units keep the regular refresh budget.
+    urgent=true
     e.at,e.pending=GetTime(),true
     sightings[e.key]=e
 end
 
 -- A mob may already have a target when its plate appears. Save brief
 -- contacts even if it switches victims before the next regular scan.
-local function RememberWithTarget(unit)
-    Remember(unit)
-    if Read(UnitIsPlayer,unit)==false and PN.EnemyAlerts.IsSource(unit.."target") then
+local function RememberWithTarget(unit,fresh)
+    Remember(unit,fresh)
+    if PN.EnemyAlerts.IsSource(unit.."target") then
         Remember(unit.."target")
     end
 end
@@ -461,7 +559,7 @@ local function TooltipUnit(tooltip,data)
     local unit=Read(UnitTokenFromGUID,guid)
     if not unit or not PN.EnemyAlerts.IsSource(unit) then unit="mouseover" end
     if Read(UnitGUID,unit)~=guid or not Read(UnitIsVisible,unit) then return end
-    if IsPlate(unit) then plates[unit]=true end
+    if IsPlate(unit) then plates[unit]=plates[unit] or true end
     Remember(unit)
     dirty=true
 end
@@ -470,32 +568,95 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
         function(...) pcall(TooltipUnit,...) end)
 end
 
+-- These events can reveal a unit between scans. They only trigger a
+-- fresh local inspection, never a warning from event text or damage alone.
+local refreshUnit={
+    UNIT_NAME_UPDATE=true,UNIT_FACTION=true,UNIT_TARGETABLE_CHANGED=true,
+    UNIT_IN_RANGE_UPDATE=true,UNIT_COMBAT=true,UNIT_SPELLCAST_START=true,
+    UNIT_SPELLCAST_CHANNEL_START=true,UNIT_SPELLCAST_SUCCEEDED=true,
+    ARENA_OPPONENT_UPDATE=true,
+}
+-- Some clients provide an unrestricted combat event feed. Only use
+-- readable player IDs that resolve to a current, locally visible enemy.
+-- A damage event alone cannot establish anyone's location or target.
+local function CombatUnit(guid)
+    if Secret(guid) or type(guid)~="string" or not guid:match("^Player%-") then return end
+    local unit=Read(UnitTokenFromGUID,guid)
+    if not unit or not PN.EnemyAlerts.IsSource(unit) or Read(UnitGUID,unit)~=guid
+        or not Read(UnitIsVisible,unit) then return end
+    if IsPlate(unit) then plates[unit]=plates[unit] or true end
+    Remember(unit)
+    dirty=true
+    return unit
+end
+local function CombatEvent()
+    local log=C_CombatLog
+    if away or not log or Read(log.IsCombatLogRestricted)~=false then return end
+    local get=CombatLogGetCurrentEventInfo or log.GetCurrentEventInfo
+    if not get then return end
+    local _,kind,_,source,_,_,_,dest,_,_,_,spellID,spellName=get()
+    if Secret(kind) then return end
+    CombatUnit(source)
+    local unit=CombatUnit(dest)
+    if unit and (kind=="SPELL_AURA_APPLIED" or kind=="SPELL_AURA_REFRESH") then
+        PN.EnemyAlerts.Check("UNIT_AURA",unit,{addedAuras={{spellId=spellID,name=spellName}}})
+    end
+end
 local watcher=CreateFrame("Frame")
+if C_CombatLog and (CombatLogGetCurrentEventInfo or C_CombatLog.GetCurrentEventInfo)
+    and Read(C_CombatLog.IsCombatLogRestricted)==false then
+    pcall(watcher.RegisterEvent,watcher,"COMBAT_LOG_EVENT_UNFILTERED")
+end
+for event in pairs(refreshUnit) do pcall(watcher.RegisterEvent,watcher,event) end
 for _,event in ipairs({"NAME_PLATE_UNIT_ADDED","NAME_PLATE_UNIT_REMOVED","PLAYER_ENTERING_WORLD",
     "PLAYER_LEAVING_WORLD","PLAYER_REGEN_ENABLED","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED",
     "NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED","PLAYER_TARGET_CHANGED","PLAYER_FOCUS_CHANGED",
-    "PLAYER_SOFT_ENEMY_CHANGED","PLAYER_SOFT_INTERACT_CHANGED","PLAYER_SOFT_FRIEND_CHANGED","UPDATE_MOUSEOVER_UNIT","GROUP_ROSTER_UPDATE","UNIT_TARGET"}) do
+    "PLAYER_SOFT_ENEMY_CHANGED","PLAYER_SOFT_TARGET_INTERACTION","PLAYER_SOFT_INTERACT_CHANGED","PLAYER_SOFT_FRIEND_CHANGED","UPDATE_MOUSEOVER_UNIT","GROUP_ROSTER_UPDATE","UNIT_TARGET"}) do
     pcall(watcher.RegisterEvent,watcher,event)
 end
 for event in pairs(chatEvents) do pcall(watcher.RegisterEvent,watcher,event) end
 pcall(watcher.RegisterEvent,watcher,"ZONE_CHANGED_NEW_AREA")
 watcher:SetScript("OnEvent",function(_,event,unit,...)
+    if event=="COMBAT_LOG_EVENT_UNFILTERED" then
+        pcall(CombatEvent)
+        return
+    end
+    if refreshUnit[event] then
+        if PN.EnemyAlerts.IsSource(unit) and Read(UnitExists,unit) then
+            local fresh=false
+            if IsPlate(unit) then
+                local active=plates[unit]
+                plates[unit]=active or true
+                if type(active)=="number" and GetTime()-active<=1 and (event=="UNIT_NAME_UPDATE" or event=="UNIT_FACTION") then
+                    PN.Plate.AlertSighting(unit,nil,true)
+                    fresh=true
+                elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
+                    fresh=true
+                end
+            end
+            if event~="UNIT_COMBAT" or not dirty then Remember(unit,fresh) end
+            dirty=true
+        end
+        return
+    end
     if chatEvents[event] then
         pcall(Hear,chatEvents[event],unit,...)
         return
     elseif event=="ZONE_CHANGED_NEW_AREA" then
-        heard={}
+        heard,waiting={},{}
     elseif event=="PLAYER_ENTERING_WORLD" then
-        heard={}
+        heard,waiting={},{}
         sightings,friendly,away={},{},false
         Seed(true)
+    elseif event=="PLAYER_REGEN_ENABLED" then
+        Seed(false)
     elseif event=="PLAYER_LEAVING_WORLD" then
-        plates,away={},true
+        plates,away,heard,waiting={},true,{},{}
     elseif event=="NAME_PLATE_UNIT_ADDED" or event=="NAME_PLATE_UNIT_REMOVED" then
         if IsPlate(unit) then
-            plates[unit]=event=="NAME_PLATE_UNIT_ADDED" or nil
+            plates[unit]=event=="NAME_PLATE_UNIT_ADDED" and GetTime() or nil
             if plates[unit] then
-                RememberWithTarget(unit)
+                RememberWithTarget(unit,true)
             else
                 local deadline=GetTime()+RECENT
                 for _,old in pairs(sightings) do
@@ -508,16 +669,27 @@ watcher:SetScript("OnEvent",function(_,event,unit,...)
         end
         return
     elseif event=="NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED" then
-        if IsPlate(unit) and Read(UnitExists,unit) then plates[unit]=true;dirty=true end
+        if IsPlate(unit) and Read(UnitExists,unit) then plates[unit]=plates[unit] or true;dirty=true end
         return
     elseif event=="UNIT_TARGET" then
+        if IsPlate(unit) and Read(UnitExists,unit) then
+            plates[unit]=plates[unit] or true
+            Remember(unit,true)
+        end
         if not Secret(unit) and type(unit)=="string" and PN.EnemyAlerts.IsSource(unit.."target") then
             RememberWithTarget(unit.."target")
             dirty=true
         end
         return
+    elseif event=="PLAYER_SOFT_FRIEND_CHANGED" then
+        RememberWithTarget("softfriend")
+        dirty=true
+        return
     elseif immediate[event] then
         RememberWithTarget(immediate[event])
+        if event=="PLAYER_SOFT_ENEMY_CHANGED" and not Read(UnitExists,"softenemy") then
+            Remember("anyenemy")
+        end
         dirty=true
         return
     elseif event~="PLAYER_REGEN_ENABLED" and event~="DISPLAY_SIZE_CHANGED" and event~="UI_SCALE_CHANGED" then
@@ -528,14 +700,22 @@ watcher:SetScript("OnEvent",function(_,event,unit,...)
 end)
 -- Recover a missed nameplate-added event without requiring a reload.
 -- Never remove a live behind-camera token just because the frame is absent.
-local rescan=0
+local rescan,probe=2,0
 watcher:SetScript("OnUpdate",function(_,dt)
     if away then return end
-    rescan=rescan+dt
+    rescan,probe=rescan+dt,probe+dt
     if rescan>=2 then
-        rescan=0
+        rescan,probe=0,0
         if PN.Settings.Get().enabled and not PN.Plate.AlertMutedHere() then Seed(false) end
     end
     elapsed=elapsed+dt
-    if elapsed>=(dirty and .08 or .35) then Nearby.Refresh() end
+    if urgent or elapsed>=(dirty and .08 or .20) then
+        -- Probe missing tokens only. Keep expensive frame enumeration
+        -- on the slower timer, even when combat events are frequent.
+        if probe>=.20 then
+            probe=0
+            if PN.Settings.Get().enabled and not PN.Plate.AlertMutedHere() then ProbePlates() end
+        end
+        Nearby.Refresh()
+    end
 end)

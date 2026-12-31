@@ -67,7 +67,11 @@ function A.OpponentInfo(guid,sender)
         or not guid:match("^Player%-") or guid==read(UnitGUID,"player") then return end
     local ok,_,token,_,race,_,who,_,level=pcall(GetPlayerInfoByGUID,guid)
     if not ok then return end
-    if secret(race) or type(race)~="string" or secret(who) or type(who)~="string" then return end
+    if secret(race) or secret(who) then return end
+    -- A local speech event can arrive before the GUID cache is populated.
+    -- Only a missing result is retryable, never a rejected identity.
+    if race==nil or who==nil then return nil,nil,nil,nil,true end
+    if type(race)~="string" or type(who)~="string" then return end
     local faction=factions[race:lower():gsub("%s","")]
     local mine=read(UnitFactionGroup,"player")
     if not faction or faction==mine or (mine~="Horde" and mine~="Alliance") then return end
@@ -166,7 +170,9 @@ local function group()
     local raid=read(IsInRaid)
     local size=read(GetNumGroupMembers) or 0
     if size<2 then return end
-    return raid and "RAID" or "PARTY",raid and "raid" or "party",math.min(size,raid and 40 or 4)
+    local instance=LE_PARTY_CATEGORY_INSTANCE and read(IsInGroup,LE_PARTY_CATEGORY_INSTANCE)
+    local channel=instance and "INSTANCE_CHAT" or (raid and "RAID" or "PARTY")
+    return channel,raid and "raid" or "party",math.min(size,raid and 40 or 4)
 end
 local function reporter(sender)
     local _,base,n=group()
@@ -184,16 +190,21 @@ local function validName(name)
     return type(name)=="string" and #name<=64 and name:match("^[%a\128-\255']+ [%a\128-\255']+$")
 end
 local function here()
-    return read(C_Map and C_Map.GetBestMapForUnit,"player")
+    local map=read(C_Map and C_Map.GetBestMapForUnit,"player")
+    if type(map)=="number" and map>0 then return tostring(map) end
+    local zone=read(GetZoneText)
+    if type(zone)=="string" and #zone>0 and #zone<=80 and not zone:find("[:|%c]") then
+        return "z"..zone
+    end
 end
 local function receive(p,msg,channel,sender)
     if secret(p) or p~=prefix or secret(msg) or secret(channel) or secret(sender)
         or type(msg)~="string" or #msg>240 then return end
     local c=enabled()
-    if not c or not c.receiveSightings or (channel~="PARTY" and channel~="RAID") or channel~=group() then return end
-    local map,stamp,body=msg:match("^(%d+):(%d+):(.+)$")
+    if not c or not c.receiveSightings or (channel~="PARTY" and channel~="RAID" and channel~="INSTANCE_CHAT") or channel~=group() then return end
+    local map,stamp,body=msg:match("^([^:]+):(%d+):(.+)$")
     local clock=read(GetServerTime)
-    if not stamp or not clock or tonumber(map)==0 or tonumber(map)~=here() then return end
+    if not stamp or not clock or map~=here() then return end
     local age=clock-tonumber(stamp)
     if age< -1 or age>=8 then return end
     local now=GetTime()
@@ -211,8 +222,8 @@ local function receive(p,msg,channel,sender)
                 local prev=reports[key]
                 reports[key]={key=key,name=name,token=token~="" and token or nil,
                     level=tonumber(lv)>0 and tonumber(lv) or nil,
-                    class=channel=="RAID" and "Raid report" or "Party report",
-                    report=true,source=u,map=tonumber(map),expires=now+8-math.max(0,age),fresh=not prev}
+                    class=channel=="INSTANCE_CHAT" and "Instance report" or (channel=="RAID" and "Raid report" or "Party report"),
+                    report=true,source=u,map=map,expires=now+8-math.max(0,age),fresh=not prev}
             end
         end
     end
@@ -225,7 +236,7 @@ local function broadcast(live,now)
     local channel=group()
     if not channel or now<sendAt or not register() or (PN.Sync and PN.Sync.QueueLength()>0) then return end
     local map,clock=here(),read(GetServerTime)
-    if not map or map==0 or not clock then return end
+    if not map or not clock then return end
     local text=map..":"..clock..":"
     local count=0
     for k,e in pairs(live) do
@@ -281,6 +292,8 @@ function A.Update(live,rows,c,now)
             count=count+1
             reports[k]=nil
             if (c.alertPet or c.alertDebuff) and e.guid then owners[e.guid]={name=e.name,at=now} end
+        end
+        if e.unit or e.arrived then
             if c.alertArrival and not e.warned and (not contacts[k] or now-contacts[k]>=10)
                 and not PN.Tracking.Is(e.name) then
                 arrivals=arrivals+1
@@ -321,6 +334,44 @@ function A.Update(live,rows,c,now)
     end
 end
 
+-- Only write on login / a feature toggle. Never fight the player's own
+-- adjustments or repeatedly try a value that this client clamps.
+local plateDefaults={nameplateShowEnemies=1,nameplateShowAll=1,
+    nameplateMaxDistance=45,nameplatePlayerMaxDistance=45}
+local plateMode
+function A.ApplyPlateSettings()
+    local cfg=PN.Settings.Get()
+    local on=cfg.enabled and cfg.showNearbyEnemies or false
+    if plateMode==on or read(InCombatLockdown) then return end
+    local get=C_CVar and C_CVar.GetCVar or GetCVar
+    local set=C_CVar and C_CVar.SetCVar or SetCVar
+    if not get or not set then return end
+    local saved=GuildGateDB.originalNameplates
+    if type(saved)~="table" then saved={} end
+    for key,want in pairs(plateDefaults) do
+        local current=tonumber((read(get,key)))
+        local old=saved[key]
+        if type(old)~="table" or type(old.before)~="number" or type(old.applied)~="number" then old=nil end
+        if current then
+            if old and current~=old.applied then
+                -- A later user edit takes precedence, including across reloads.
+                saved[key]=nil
+            elseif on and current<want then
+                pcall(set,key,tostring(want))
+                local actual=tonumber((read(get,key)))
+                if actual and actual~=current then
+                    saved[key]={before=old and old.before or current,applied=actual}
+                end
+            elseif not on and old then
+                pcall(set,key,tostring(old.before))
+                if tonumber((read(get,key)))==old.before then saved[key]=nil end
+            end
+        end
+    end
+    plateMode=on
+    GuildGateDB.originalNameplates=next(saved) and saved or nil
+end
+
 function A.Diagnostics()
     local function setting(key)
         local value=read(C_CVar and C_CVar.GetCVar or GetCVar,key)
@@ -330,9 +381,11 @@ function A.Diagnostics()
     end
     local cfg=PN.Settings.Get()
     local range=read(C_CVar and C_CVar.GetCVar or GetCVar,"nameplateMaxDistance")
+    local playerRange=read(C_CVar and C_CVar.GetCVar or GetCVar,"nameplatePlayerMaxDistance")
     local pings=read(C_Ping and C_Ping.IsPingSystemEnabled)
     local lines={"Enemy nameplates  "..setting("nameplateShowEnemies").."     Always show  "..setting("nameplateShowAll"),
-        "Requested range  "..(tonumber(range) and (range.." yd") or "unknown").."     Cast alerts  "..(cfg.alertCastTargeted and "on" or "off"),
+        "Plate range  "..(tonumber(range) and (range.." yd") or "unknown").."     Players  "..(tonumber(playerRange) and (playerRange.." yd") or "unknown"),
+        "Cast alerts  "..(cfg.alertCastTargeted and "on" or "off"),
         "WoW ping system  "..(pings==true and "on" or pings==false and "off" or "unknown"),
         not cfg.enabled and "GuildGate is off." or PN.Plate.AlertMutedHere() and "Alerts are muted in this area."
             or cfg.alertThreatTrackedOnly and "Threat alerts are limited to tracked players." or "No area or tracked-player filter active."}
@@ -355,6 +408,7 @@ frame:SetScript("OnEvent",function(_,event,a,b,...)
     else
         reset()
         if event=="PLAYER_ENTERING_WORLD" then
+            A.ApplyPlateSettings()
             local c=PN.Settings.Get()
             if c.shareSightings or c.receiveSightings then register() end
         end

@@ -389,13 +389,8 @@ local Dismiss, Redraw
 -- are data, so reject macro syntax, line breaks and unexpected punctuation.
 local function CurrentPlayerMatches(name)
     if not UnitIsPlayer("target") then return false end
-    local first,last=UnitName("target")
-    if issecretvalue and (issecretvalue(first) or issecretvalue(last)) then return false end
-    if type(first)~="string" then return false end
-    if not first:find("[%s%-]") and type(last)=="string" and last~="" then
-        first=first.." "..last
-    end
-    return first==name
+    local current=PN.Data.ContactName("target")
+    return current and PN.Data.Key(current)==PN.Data.Key(name)
 end
 
 local function AlertMacro(name, hadTarget, friendly)
@@ -693,6 +688,8 @@ end
 local priority={cast=4,target=3,stealth=2,arrival=0,pet=0,debuff=0,report=0,crowd=0}
 local passive={pet="Enemy pet",debuff="Harmful effect",report="Group report",crowd="Local sightings",late="Recent sighting"}
 priority.late=2
+priority.possible=1
+passive.possible="Unconfirmed"
 local function Higher(a,b)
     if a.rank~=b.rank then return a.rank>b.rank end
     return a.serial>b.serial
@@ -770,11 +767,15 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     local now=GetTime()
     if preview or sample or (active[1] and active[1].sample) then active={} end
     Prune(now)
+    local upgraded=false
     for i=#active,1,-1 do
         local old=active[i]
         if old.name==name then
             if priority[threat]==0 and (priority[old.kind] or 1)>0 then return end
-            if priority[old.kind]==0 and (priority[threat] or 1)>0 then
+            if old.kind=="possible" and (threat=="stealth" or threat=="late") then
+                upgraded=true
+                table.remove(active,i)
+            elseif priority[old.kind]==0 and (priority[threat] or 1)>0 then
                 table.remove(active,i)
             elseif not threat and old.kind then return
             elseif threat=="target" and old.kind=="cast" then return
@@ -785,7 +786,7 @@ function Plate.ShowAlert(name, tagName, nowLevel, seenLevel, iconPath, threat, s
     end
     sequence=sequence+1
     local duration=math.max(1,tonumber(Settings().alertSeconds) or 5)
-    local notice={name=name,label=tagName,level=nowLevel,seen=seenLevel,icon=iconPath,
+    local notice={name=name,label=tagName,level=nowLevel,seen=seenLevel,icon=iconPath,upgraded=upgraded,
         kind=threat,rank=priority[threat] or 1,serial=sequence,sample=sample,friendly=friendly,
         expires=preview and math.huge or now+duration,fade=.35}
     -- One card for a tracked player already posing a threat. Keep the
@@ -1243,6 +1244,13 @@ end
 -- ---------------------------------------------------------------------------
 
 --- Does this player carry any tag the user asked to be alerted about?
+local function PendingTrack(name)
+    local bridge=PN.GrudgekeeperBridge
+    if not bridge or not bridge.PendingTrack then return false end
+    local ok,tracked=pcall(bridge.PendingTrack,name)
+    return ok and tracked
+end
+
 local function AlertTagFor(name, realm, hostile)
     local cfg = Settings()
 
@@ -1251,7 +1259,7 @@ local function AlertTagFor(name, realm, hostile)
     -- would mean ticking a box in two places to get the alert the user
     -- just asked for by name, which is not what "alert me on sight of
     -- this player" promises.
-    if PN.Tracking and PN.Tracking.Is and PN.Tracking.Is(name, realm) then
+    if (PN.Tracking and PN.Tracking.Is and PN.Tracking.Is(name, realm)) or (hostile and PendingTrack(name)) then
         return (PN.Tags and PN.Tags.TRACK) or "Track"
     end
 
@@ -1332,7 +1340,7 @@ end
 -- Only validated hostile sightings may enter here. Indirect evidence
 -- must never create a profile or be treated as a live unit or a cast.
 function Plate.TrackedSighting(name,level,source)
-    if not PN.Tracking.Is(name) or PN.Tracking.IsSelf(name) then return false end
+    if not (PN.Tracking.Is(name) or PendingTrack(name)) or PN.Tracking.IsSelf(name) then return false end
     local cfg=Settings()
     if cfg.enabled and not AlertMutedHere() and not Plate.AlertPreviewShown() then
         PublishSighting(cfg,name,PN.Tags.TRACK,true,level,source)
@@ -1340,7 +1348,15 @@ function Plate.TrackedSighting(name,level,source)
     return true
 end
 
-local function MaybeAlert(unit, observedName)
+local function OpposingFaction(unit)
+    if not UnitFactionGroup or not UnitExists or not UnitExists(unit) then return false end
+    local mine=UnitFactionGroup("player")
+    local theirs=UnitFactionGroup(unit)
+    if issecretvalue and (issecretvalue(mine) or issecretvalue(theirs)) then return false end
+    return (mine=="Alliance" and theirs=="Horde") or (mine=="Horde" and theirs=="Alliance")
+end
+
+local function MaybeAlert(unit, observedName, fresh)
     if AlertMutedHere() or Plate.AlertPreviewShown() then return end
     local cfg = Settings()
     if cfg.enabled == false then return end
@@ -1362,10 +1378,24 @@ local function MaybeAlert(unit, observedName)
     local okMe, isMe = pcall(UnitIsUnit, unit, "player")
     if okMe and isMe then return end
 
-    local name = observedName or PN.Data.UnitFullName(unit)
+    local name = observedName or PN.Data.ContactName(unit)
     if type(name)~="string" or name=="" or name==UNKNOWN or name==UNKNOWNOBJECT then return end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then return end
-    if not observedName and UnitIsVisible and not UnitIsVisible(unit) then return end
+    -- A new plate, mouseover or target can identify a tracked opponent
+    -- before the visibility and attack flags arrive. This exception is
+    -- only for a tracking alert, never for threat logic or group sharing.
+    local direct=fresh and (unit=="mouseover" or unit=="target" or unit:match("^nameplate%d+$"))
+    local opposing=false
+    if direct then
+        local ok,other=pcall(OpposingFaction,unit)
+        opposing=ok and other and not (UnitIsFriend and UnitIsFriend("player",unit))
+    end
+    local early=not observedName and UnitIsVisible and not UnitIsVisible(unit)
+    if early and direct and not opposing then
+        local key=PN.EnemyAlerts.DirectEnemy(unit)
+        opposing=key and key==PN.Data.Key(name)
+    end
+    if early and not opposing then return end
     local realm
 
     -- Fallback for a client without UnitIsUnit, or a token that no
@@ -1377,10 +1407,10 @@ local function MaybeAlert(unit, observedName)
 
     local hostile = false
     local okHostile, canAttack = pcall(UnitCanAttack, "player", unit)
-    if observedName or (okHostile and canAttack) or (UnitIsEnemy and UnitIsEnemy("player",unit)) then hostile = true end
+    if observedName or opposing or (okHostile and canAttack) or (UnitIsEnemy and UnitIsEnemy("player",unit)) then hostile = true end
 
     local tagName = AlertTagFor(name, realm, hostile)
-    if not tagName then return end
+    if not tagName or (early and tagName~=PN.Tags.TRACK) then return end
 
     local ok,level=pcall(UnitLevel,unit)
     if not ok or (issecretvalue and issecretvalue(level)) or type(level)~="number" or level<=0 then level=nil end
@@ -1433,8 +1463,8 @@ watcher:SetScript("OnEvent", function(_, event, unit)
         PN.EnemyAlerts.Check(event,unit)
     elseif type(unit)=="string" then
         local warned=PN.EnemyAlerts.Check(event,unit)
+        if not warned then pcall(MaybeAlert,unit,nil,true) end
         pcall(LearnUnit,unit)
-        if not warned then pcall(MaybeAlert,unit) end
     end
 
     -- The eye over the portrait follows whoever is targeted.
@@ -1448,8 +1478,8 @@ end)
 --- was unreachable from a test, so the "never alert on yourself" guard
 --- could not be checked.
 function Plate.__MaybeAlert(unit) return MaybeAlert(unit) end
-function Plate.AlertSighting(unit,name)
-    pcall(MaybeAlert,unit,name)
+function Plate.AlertSighting(unit,name,fresh)
+    pcall(MaybeAlert,unit,name,fresh)
 end
 
 function Plate.Refresh()

@@ -324,6 +324,7 @@ local function Build()
         cfg.alertStealthTargetOnly=true
         cfg.alertCastTargeted=true
         cfg.alertPerSpell,cfg.alertLateStealth=false,false
+        cfg.alertPossibleStealth,cfg.alertStealthOnSight=false,false
         cfg.alertPet,cfg.alertDebuff,cfg.alertArrival=false,false,false
         cfg.alertCrowd,cfg.alertOutnumbered,cfg.alertReport=false,false,false
         Options.Load()
@@ -459,12 +460,12 @@ local function Build()
     controls.alertSoundRow = soundRow
     Place(soundRow, 10)
     BeginCard("Nearby enemy players", MARK_ALERT)
-    controls.showNearbyEnemies = Place(MakeCheckbox(content, "Show nearby enemy players", "showNearbyEnemies"))
+    controls.showNearbyEnemies = Place(MakeCheckbox(content, "Show nearby enemy players", "showNearbyEnemies", "Enables enemy and always-on nameplates and requests 45 yd. Turn off to restore your previous settings."))
     controls.showNearbyEnemies:HookScript("OnClick", function() PN.Nearby.Refresh() end)
     controls.nearbyLocalChat = Place(MakeCheckbox(content, "Show local chat sightings", "nearbyLocalChat",
         "Opposite-faction speech, yells and emotes show a hint. Tracked players also trigger your tracking alert. Speakers may be out of range."))
     controls.nearbyLocalChat:HookScript("OnClick", function() PN.Nearby.Refresh(true) end)
-    Place(MakeNote(content, "Drag the header to move the list. Scroll for more players. Outside combat, click any row to try targeting and pinging. Last seen and chat hints last 10 seconds. Warnings still work with the list off."))
+    Place(MakeNote(content, "Enables always-on enemy plates and requests 45 yd. Turn off to restore prior settings. Drag the header to move. Outside combat, click a row to target and ping. Last seen lasts 10 seconds."))
     BeginCard("Optional PvP alerts", MARK_ALERT)
     panel.extraTop=cardTop
     local function Extra(label,key,tip)
@@ -501,7 +502,7 @@ local function Build()
     extraSound.drop=drop
     controls.alertExtraSoundId=Place(extraSound)
     BeginCard("Party and raid sightings", MARK_ALERT)
-    Place(MakeNote(content,"Only direct enemy nameplate sightings are shared. Group members using GuildGate can receive names, classes, levels, map IDs and times. Reports expire after eight seconds."))
+    Place(MakeNote(content,"Share direct enemy plate sightings with your party, raid or instance group. Reports include name, class, level, map or zone and time. They expire after eight seconds."))
     Extra("Share my sightings with my party or raid","shareSightings")
     local accept=Extra("Receive reports from nearby members","receiveSightings","Reports about players you track use your tracking alert even when general report popups are off.")
     local pop=Extra("Show a popup for new group reports","alertReport","Controls reports about untracked players. Tracked players use your tracking alert.")
@@ -517,12 +518,14 @@ local function Build()
     BeginCard("Cast and stealth options",MARK_ALERT)
     Extra("Use separate delays for each spell","alertPerSpell","Applies when casting warnings are on. A different spell can warn immediately.")
     controls.alertCastDelay=Place(MakeSlider(content,"Repeat delay per spell (3-60 seconds)","alertCastDelay",3,60,1,PN.Settings.StealthDelay))
-    Extra("Catch late stealth casts","alertLateStealth")
-    Place(MakeNote(content,"When stealth warnings are on, watch for up to 5 seconds after a nameplate disappears. A stealth ability must be reported. Skipped in targeting-only mode."))
+    Extra("Warn when first seen in stealth","alertStealthOnSight","Requires a readable stealth or invisibility buff. Uses the stealth warning sound and repeat delay.")
+    Extra("Warn about possible stealth","alertPossibleStealth","Show a separate, unconfirmed warning after a suspicious close disappearance. Skipped in targeting-only mode. Camera turns, deaths and multiple lost plates suppress it.")
+    Extra("Extend late stealth checks to 5 seconds","alertLateStealth")
+    Place(MakeNote(content,"A confirmed stealth cast can arrive after a player disappears. Extend the normal 1.5-second window to 5 seconds. Skipped in targeting-only mode."))
     BeginCard("Detection check",MARK_ALERT)
     panel.checkTop=cardTop
     local status=MakeNote(content,PN.Awareness.Diagnostics())
-    status:SetHeight(80)
+    status:SetHeight(94)
     status.Load=function() status.body:SetText(PN.Awareness.Diagnostics()) end
     controls.detection=Place(status,2)
     local check=CreateFrame("Button",nil,content,"UIPanelButtonTemplate")
@@ -530,7 +533,7 @@ local function Build()
     check:SetText("Check again")
     check:SetScript("OnClick",status.Load)
     controls.checkDetection=Place(check)
-    Place(MakeNote(content,"WoW can display a character beyond the range it reports to add-ons. Enable Enemy Nameplates and Always Show Nameplates in WoW for the best coverage. This check leaves your settings unchanged."))
+    Place(MakeNote(content,"Nearby detection requests 45 yd for both ranges. WoW may limit the actual distance. Changes wait until combat ends."))
     BeginCard("Timing and position", MARK_ALERT)
     controls.alertStealthThrottle = Place(MakeSlider(content, "Stealth repeat delay (3-60 seconds)",
         "alertStealthThrottle", 3, 60, 1, PN.Settings.StealthDelay))

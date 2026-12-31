@@ -39,6 +39,44 @@ end
 
 Data.Store = Store
 
+-- Prefer the client's original name when a display alias is in use.
+-- Return a separate success flag so callers can skip restricted identities.
+function Data.UnitNameParts(unit)
+    local get=UnitNameUnmodified or UnitName
+    if not unit or not get then return false end
+    local ok,first,last=pcall(get,unit)
+    if not ok or (issecretvalue and (issecretvalue(first) or issecretvalue(last))) then return false end
+    if first==UNKNOWNOBJECT or first==UNKNOWN or first=="" then first=nil end
+    if not first and get~=UnitName and UnitName then
+        ok,first,last=pcall(UnitName,unit)
+        if not ok or (issecretvalue and (issecretvalue(first) or issecretvalue(last))) then return false end
+    end
+    if type(first)~="string" or first==UNKNOWNOBJECT or first==UNKNOWN or first=="" then return true end
+    if first:find("[|%c]") then return false end
+    if get~=UnitName and UnitName and (not last or last=="") and not first:find("[%s%-]") then
+        -- Only take the missing second word from a matching first name.
+        local ok2,display,second=pcall(UnitName,unit)
+        if ok2 and not (issecretvalue and (issecretvalue(display) or issecretvalue(second)))
+            and display==first then last=second end
+    end
+    if first:find("[%s%-]") or type(last)~="string" or last=="" or last:find("[%s%-%d|%c]") then
+        last=nil
+    elseif GetRealmName then
+        local okRealm,realm=pcall(GetRealmName)
+        if okRealm and type(realm)=="string" and not (issecretvalue and issecretvalue(realm))
+            and last==realm:gsub("[%s%-]","") then last=nil end
+    end
+    return true,first,last
+end
+
+-- A contact warning must not guess a surname from the guild roster.
+function Data.ContactName(unit)
+    local ok,first,last=Data.UnitNameParts(unit)
+    if not ok or not first then return end
+    local key,name=Data.Key(last and (first.." "..last) or first)
+    if key and name:match("^[%a\128-\255']+ [%a\128-\255']+$") then return name end
+end
+
 --- The name of a unit, BOTH WORDS.
 ---
 --- On this server UnitName returns the surname as its SECOND value, not
@@ -59,8 +97,7 @@ Data.Store = Store
 --- Returns name, realm -- realm nil, since this client does not give one
 --- here. A caller that wants a realm must take it from somewhere else.
 function Data.UnitFullName(unit)
-    if not unit or not UnitName then return nil end
-    local ok, first, second = pcall(UnitName, unit)
+    local ok, first, second = Data.UnitNameParts(unit)
     if not ok or type(first) ~= "string" or first == "" then return nil end
 
     -- A surname, not a realm. Guard against a build that really does

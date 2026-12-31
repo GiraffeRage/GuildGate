@@ -96,9 +96,11 @@ Adjustable: X and Y offsets (negatives included, to fit around whatever UI you r
 
 ## Nearby enemy players
 
-The list shows enemy names, classes and levels when available. Enable **Enemy Nameplates** and **Always Show Nameplates** for the best coverage outside combat. WoW can draw a player before giving add-ons a nameplate. Try moving your pointer over a distant player. Even a brief mouseover can leave a **Last seen** row if WoW identifies them. GuildGate also checks your target, focus, mouseover, soft enemy and interaction targets, pet and other locally visible targets, including targets of party and raid members. Turning the camera away keeps a player listed while WoW still reports them.
+The list shows enemy names, classes and levels when available. With **Show nearby enemy players** enabled, GuildGate turns on enemy and always-on nameplates and requests 45 yards for both general and player nameplates. Higher settings stay in place. WoW controls the actual range. Turning the list off restores settings GuildGate changed, preserving later edits. Changes wait until combat ends. WoW can draw a player before giving add-ons a nameplate. Try moving your pointer over a distant player. Even a brief mouseover can leave a **Last seen** row if WoW identifies them. GuildGate also checks your target, focus, mouseover, soft enemy and interaction targets, pet and other locally visible targets, including targets of party and raid members. Turning the camera away keeps a player listed while WoW still reports them.
 
 GuildGate also checks who nearby mobs are fighting. A mob's nameplate, your target, mouseover, focus, soft target, pet, or a group member's target can reveal an enemy player before their own nameplate appears. The player must be alive, hostile and locally visible to WoW. Several mobs attacking one player still produce a single row. The enemy's own actions determine threat warnings. A mob's target alone never proves that the enemy is targeting you.
+
+New contacts appear on the next frame. If WoW identifies a hostile player on a new nameplate before their model loads, you may see **Last seen** first. Tracking can warn immediately. A targeting warning still requires a readable target, and a stealth warning requires ability evidence. GuildGate checks for missed plates and target changes every 0.2 seconds under normal frame timing.
 
 When all live contact stops, a dimmed **Last seen** row stays for 10 seconds. A recycled nameplate or a briefly unreadable unit keeps the original timer. Returning to view restores the live row. Last seen rows never trigger threat warnings. Confirmed deaths and friendly players leave the list. Zoning clears it. The list respects instance mutes and can be switched off independently of warnings.
 
@@ -106,11 +108,13 @@ The list starts in the upper left. Drag the header to move it. GuildGate remembe
 
 **Show local chat sightings** is off by default. Enable it in the Nearby enemy players settings to see ten-second hints for opposite-faction players identified by local speech, yells or emotes. Yells can travel beyond targeting range. GuildGate ignores the message text, skips unknown identities and never shares these hints. Guild, zone and system messages do not establish proximity.
 
-GuildGate also checks the target of a nearby friendly unit selected by soft targeting. It rechecks visible nameplates every two seconds to recover missed events. When a tooltip finishes loading, GuildGate can identify a visible player by matching the tooltip's ID to a current unit.
+GuildGate also checks the target of a nearby friendly unit selected by soft targeting. It checks the first 40 nameplate unit tokens directly and rechecks the frame list every two seconds, including after combat. This helps recover events missed by replacement nameplates. When a tooltip finishes loading, GuildGate can identify a visible player by matching the tooltip's ID to a current unit.
 
 ## Alerts
 
 A player with the **Track** tag can trigger your tracking popup from a brief sighting, even with the list hidden. If enabled, local chat, party and raid reports, enemy pets and new harmful effects can also trigger tracking when the game identifies the player. Indirect alerts say how the player was identified. Chat hints for other players stay silent. Receiving group reports is enough for tracking. The general report popup is optional.
+
+GuildGate checks for a tracked opponent as soon as a nameplate appears, you select a target or your pointer passes over a player. A confirmed opposing faction and complete original name can trigger the tracking popup while WoW is still loading visibility or attack information. The nearby list, threat warnings and shared sightings still require their usual evidence.
 
 Tracking uses your existing sound and repeat delay across all sources. It adds no chat announcement. A live sighting upgrades an active report without replaying its sound. A higher-priority threat shows **Tracked** on the warning and uses the threat's sound settings. Only a verified current target can trigger a targeting warning.
 
@@ -118,13 +122,13 @@ Right-click the GuildGate minimap button and scroll to **Alerts**. Choose **Use 
 
 - **Warn as soon as an enemy targets me** includes nearby enemies who already have you targeted when you see them.
 - **Warn when an enemy enters stealth** covers Stealth, Vanish, Druid Prowl, Night Elf Shadowmeld and Mage Invisibility. Check **Only if that enemy is targeting me** to limit these warnings.
-- **Warn if an enemy targeting me starts casting** includes regular casts and channels. The warning shows the spell name and icon when available. The enemy can target you and still cast a spell on someone else.
+- **Warn if an enemy targeting me starts casting** includes regular casts and channels. WoW can also confirm a spell aimed directly at you when the caster has someone else selected. The warning shows the spell name and icon when available. The enemy can target you and still cast a spell on someone else.
 
 The first two warnings start enabled. The stealth filter and casting warning start off. Each warning has a separate **Sound** menu set to **No sound** by default. Use **Preview** to see it and hear the selected sound. **Only warn about enemies I track** limits all three warnings to your tracking list.
 
 The largest card shows the highest-priority warning. A cast or channel while targeting you comes first, followed by targeting, stealth, then tracking and tag sightings. A cast replaces the same player's targeting card. Up to two smaller cards appear below the main warning, or above it near the bottom edge. They last 60% of your selected duration (3 seconds with the 5-second default). Right-click any card to dismiss just that warning, even in combat. Dismiss the largest card to promote the next highest-priority warning. Remaining timers keep running. GuildGate checks readable unit events, casts, channels and buffs even behind the camera. If WoW stops reporting an enemy, GuildGate cannot detect their actions.
 
-GuildGate checks the enemy's current target when WoW reports the action. If the game withholds the target, warnings that require a target stay silent. Instant spells without a cast start do not trigger a cast warning. Losing sight of a player alone never triggers a stealth warning.
+GuildGate checks the enemy's current target when WoW reports the action. If the game withholds the target, warnings that require a target stay silent. Instant spells without a cast start do not trigger a cast warning. Disappearance alone never confirms stealth.
 
 Outside combat, left-click a live enemy alert or nearby enemy row to select that player by exact name and send an **Attack** ping. If the correct player is already selected, the click keeps that target. Friendly tracking and tag alerts use an **Assist** ping for living allies. The **Detection check** section shows whether WoW's ping system is enabled when the client provides this information. Right-click to dismiss it. If the player has vanished or is out of range, WoW may be unable to target them. The ping requires a living target and is subject to WoWâ€™s ping permissions and cooldown. Previews never target or ping anyone.
 
@@ -136,9 +140,11 @@ Right-click the minimap icon and scroll to **Optional PvP alerts**. Every new op
 
 - Choose new untracked enemies, hostile pets, or newly applied harmful effects from an identified enemy. Repeated damage ticks do not count. A debuff or pet does not establish the owner's current location.
 - Set an enemy count threshold from 2 to 20, or choose an outnumbered warning. The latter compares at least two local enemies with you and nearby living group members. Neither one counts reports or last-seen rows.
-- **Party and raid sightings** has separate controls for sending, receiving, and report popups. Sharing sends directly observed enemy nameplate names, class, level, map ID and server time to your party or raid. The receiver checks group membership, map, freshness and proximity to the sender. Reports are dimmed for up to eight seconds. You can click a report to try targeting and pinging the named enemy. GuildGate never relays reports or saves them as notes.
+- **Party and raid sightings** has separate controls for sending, receiving, and report popups. Sharing sends directly observed enemy nameplate names, class, level, map ID (or zone when unavailable) and server time to your party, raid or instance group. The receiver checks group membership, area, freshness and proximity to the sender. Reports are dimmed for up to eight seconds. You can click a report to try targeting and pinging the named enemy. GuildGate never relays reports or saves them as notes.
 - Under **Cast and stealth options**, use separate spell delays to allow a different spell to warn immediately. The same spell from the same enemy waits 3 to 60 seconds, with a default of 10 seconds. Casting alerts must also be enabled.
-- **Catch late stealth casts** listens for up to five seconds after losing a player. It needs a reported stealth ability and a recent hostile identity. A reassigned nameplate cancels the previous match. With targeting-only stealth enabled, GuildGate skips warnings from removed nameplates. Late reports are informational and cannot target a missing player.
+- **Warn when first seen in stealth** shows a readable active buff even if the original cast was missed. It starts on. A casting notice can update to a confirmed stealth warning without replaying the sound.
+- **Warn about possible stealth** starts off. A close rogue, druid, mage or Night Elf who suddenly disappears can trigger a passive, unconfirmed warning. Camera turns, fast movement, deaths, a quick return or several nameplates disappearing together can suppress it. This can still be a false positive. Targeting-only mode skips these guesses and first-sight buff notices.
+- **Extend late stealth checks to 5 seconds** increases the normal 1.5-second window for an identified player. It needs a reported stealth ability and a recent hostile identity. A reassigned nameplate cancels the previous match. With targeting-only stealth enabled, GuildGate skips warnings from removed nameplates. Late reports are informational and cannot target a missing player.
 - **Detection check** reads WoW's nameplate settings, requested range, and alert filters. Actual visibility depends on the client. **Check again** refreshes these readings without changing game settings.
 
 **Use quieter alerts** switches off the extra popups and cast and stealth enhancements. It leaves sharing and receiving preferences as you chose them.
@@ -164,7 +170,7 @@ Notes longer than an addon message allows are split and rebuilt automatically â€
 
 ### Grudgekeeper
 
-If [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper) is loaded, GuildGate imports tracked players and available notes automatically at login and every 30 seconds outside combat. Right-click the GuildGate minimap button to change **Automatically import from Grudgekeeper**. An automatic check leaves unchanged entries you cleared in GuildGate alone. **Sync with Grudgekeeper now** can restore them. Sending tracked players back is a separate option for supported versions.
+If [Grudgekeeper](https://github.com/vBaustad/Grudgekeeper) is loaded, GuildGate imports tracked players and available notes automatically at login and every 30 seconds outside combat. With automatic import on, an exact match in the active Death Note can trigger tracking before the next import. This check does not copy notes or share sightings. Right-click the GuildGate minimap button to change **Automatically import from Grudgekeeper**. An automatic check leaves unchanged entries you cleared in GuildGate alone. **Sync with Grudgekeeper now** can restore them. Sending tracked players back is a separate option for supported versions.
 
 Gate Notes show the player's class, level, guild and last known zone when available. GuildGate uses WoW's race portrait and class badge when it knows the character's race and sex. It falls back to a class icon when possible. No custom face image is stored.
 

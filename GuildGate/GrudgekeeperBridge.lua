@@ -1,5 +1,5 @@
 -- Read the current character's Grudgekeeper list and guild. Grudgekeeper
--- 1.17 keeps its Lua namespace private, so its saved tables must also work.
+-- keeps its Lua namespace private on supported 1.17 and 1.18 builds.
 local _, PN = ...
 local Data, Sync, Profiles = PN.Data, PN.Sync, PN.Profiles
 local B={}
@@ -93,6 +93,23 @@ local function Signature(text)
     local h=17
     for i=1,#text do h=(h*131+text:byte(i))%2147483647 end
     return h
+end
+
+-- A local Death Note can be added between imports or during combat.
+-- Look up just this exact player. Never import, sync, or resurrect an
+-- already-processed track from inside an alert callback.
+function B.PendingTrack(name)
+    if not (GuildGateDB and GuildGateDB.settings and GuildGateDB.settings.autoGrudgekeeper) or not Sync.HasGrudgekeeper() then return false end
+    local tracked=B.Tracked()
+    local entry=type(tracked)=="table" and tracked[name]
+    if type(entry)~="table" then return false end
+    local key=Data.Key(name)
+    local owner=Data.Key(PN.MyFullName())
+    if not key or not owner or key==owner then return false end
+    local imports=Data.Store().gkImports
+    local memo=imports and imports[owner]
+    if memo and memo[key] then return false end
+    return PN.NoteRemoval.CanImport(key,entry.t)
 end
 
 local function PullTrack(name,e,memo,manual)
